@@ -1,7 +1,7 @@
 /* Service worker – appli N'EPS (socle N'EPS) – réseau d'abord, cache si hors-ligne.
    À CHAQUE MISE EN LIGNE : changer CACHE (identifiant de l'appli + version), sinon les tablettes gardent l'ancienne version. */
-const CACHE = 'biathlon5s-exemple-v1.5.0';
-const ASSETS = ['./', './index.html', './activite.js', './socle.js', './outils.js', './styles.css', './manifest.webmanifest',
+const CACHE = 'biathlon5s-exemple-v1.6.0';
+const ASSETS = ['./', './index.html', './activite.js', './socle.js', './outils.js', './champs.js', './pdf.js', './styles.css', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './lib/qrcode.js', './lib/jsQR.js', './lib/zxing-reader.js', './lib/zxing_reader.wasm', './lib/xlsx.full.min.js'];
 self.addEventListener('install', e => {
