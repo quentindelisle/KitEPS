@@ -13,7 +13,7 @@ window.APP_CONFIG = {
   author: 'Quentin Delisle et Gwilherm Rocher',   // signature en bas à droite
   color: '#204DB9',                  // bleu du site EPS académique (barre du haut, boutons)
   accent: '#2C9468',                 // vert du site EPS académique (repères)
-  version: '1.5.0',                  // à augmenter à chaque mise en ligne (sw.js : CACHE)
+  version: '1.6.0',                  // à augmenter à chaque mise en ligne (sw.js : CACHE)
   url: '',                           // adresse en ligne si on la connaît déjà ; sinon l'enseignant la saisit une fois
                                      // (Espace enseignant → QR d'accès) et un QR est créé pour les tablettes élèves
 
@@ -40,6 +40,10 @@ window.APP_CONFIG = {
     { id:'rea', label:'Pilier : réactivité au départ', type:'criteres', per:'lesson',
       criteres:['Pieds décalés derrière la ligne', 'Départ au signal sans hésiter', 'Buste penché sur les premiers appuis'],
       conseils:['Pied fort devant, l\'autre un pied derrière.', 'Écoute le « Prêt… », pars sur le « Go ».', 'Pousse fort, regarde le sol sur les 3 premiers appuis.'],
+      /* petite boucle : un exercice par critère, dans le même ordre (objet, ou identifiant d'une fiche ; absent = le conseil sert d'exercice) */
+      exercices:[ { n:'Trouver mon pied fort', materiel:'1 ligne', faire:'5 départs pied gauche devant, 5 départs pied droit devant.', reussi:'Je sais quel pied mettre devant et je pars sans piétiner.' },
+        { n:'Réagir au signal', materiel:'2 plots à 5 m', faire:'Face à face à 5 m du plot : le partenaire lève la main, je pars.', reussi:'Je pars en premier 4 fois sur 5.' },
+        { n:'Rester penché', materiel:'3 lattes au sol', faire:'Départ en poussant sur les 3 lattes, regard au sol.', reussi:'Mon partenaire voit mon buste penché 4 fois sur 5.' } ],
       /* pilier : forme proposée au départ ('criteres' ✓✗ · 'echelle' 1 à 10 · 'niveaux' descriptif moteur) ; l'enseignant la change dans 🏛 Piliers */
       forme:'criteres', ou:'À côté de la ligne de départ, de profil',
       niveaux:['Part en retard, debout', 'Part au signal mais se redresse tout de suite', 'Départ rapide, buste penché sur 1 ou 2 appuis', 'Départ explosif, buste penché sur 3 appuis et plus'] },   // conseil affiché quand le critère est ✗
@@ -60,6 +64,20 @@ window.APP_CONFIG = {
   /* ---------- Prévu et réalisé (saisies avec prevu:true) ----------
      sur la saisie : prevuTol = écart accepté · prevuTxt:{ egal:'…', plus:'…', moins:'…' } = phrases montrées à l'élève (réalisé > prévu : plus) */
   projet: { titre:'Mon projet', causes:['Bon départ', 'Parti trop tard', 'J\'ai ralenti à la fin', 'Fatigué aujourd\'hui'] },
+
+  /* ---------- Grande boucle / petite boucle (tous les champs d'apprentissage) ----------
+     grande boucle = situation de référence, observée avec les saisies « criteres » ; petite boucle = l'exercice choisi à partir d'un critère raté.
+     fiche : identifiant d'une fiche (facultatif). Les exercices sont sur chaque saisie « criteres ». boucle:false = pas de boucles. */
+  boucle: { titre:'Sprint 5 s', but:'Aller le plus loin possible en 5 secondes.', fiche:'sprint' },
+
+  /* ---------- PDF aller-retour par Pronote ----------
+     un PDF par élève (résultats + lien vers l'appli) ; il écrit sa situation et la rend en PDF ; l'enseignant la récupère et donne son avis.
+     champs de la situation modifiables : situation:{ titre:'…', champs:[ { id:'deroule', label:'Déroulement', type:'texte'|'long'|'critere', requis:true } ] } */
+  maison: { situation:{ titre:'Ma situation' } },
+
+  /* ---------- Données propres à chaque élève (facultatif) : VMA, record, charge maximale… ----------
+     saisies par l'enseignant (Préparer le cycle → 🧍), utilisables dans les calculs avec {id} :
+     perso: [ { id:'vma', label:'VMA', unit:'km/h', def:12, min:6, max:22, step:0.5 }, { id:'rec', label:'Record sur 50 m', unit:'s', min:5, max:15, step:0.01 } ], */
 
   /* ---------- Vidéo différée (facultatif) : bouton « 🎥 Filmer le passage » sur la fiche de saisie ----------
      la tablette filme le passage, le rejoue après « delai » secondes avec les critères observés incrustés et cochables ;

@@ -22,7 +22,7 @@ function normConfig(c){
     target: !!f.target, unit: f.unit || (f.type === 'chrono' ? 's' : ''), min: +(f.min ?? 0), max: +(f.max ?? 10), step: +(f.step || 1),
     opts: (f.opts || []).map((o, k) => ({ l: o.l || ('Choix ' + (k + 1)), v: o.v != null && o.v !== '' ? +o.v : k + 1, c: o.c || '#0062C4' })),
     labels: f.labels || [], criteres: (f.criteres || []).filter(Boolean), formula: f.formula || '', dec: f.dec != null ? +f.dec : 1, help: f.help || '', show: f.show !== false,
-    double: !!f.double && ['choice','scale','dial','counter','number'].includes(f.type), ressource: f.ressource && f.ressource.u ? { l: f.ressource.l || 'Ressource', u: f.ressource.u } : null, conseils: f.conseils || [],
+    double: !!f.double && ['choice','scale','dial','counter','number'].includes(f.type), ressource: f.ressource && f.ressource.u ? { l: f.ressource.l || 'Ressource', u: f.ressource.u } : null, conseils: f.conseils || [], exercices: f.exercices || [],   // v1.10 · exercices[i] = petite boucle du critère i
     /* v1.9 · prévu et réalisé : valeur annoncée avant l'effort ; prevuTol = écart accepté, prevuTxt = { egal, plus, moins } */
     prevu: !!f.prevu && ['choice','scale','dial','counter','number','chrono'].includes(f.type), prevuTol: f.prevuTol != null ? +f.prevuTol : null, prevuTxt: f.prevuTxt || {},
     /* v1.7 · pilier (type criteres) : forme de saisie choisie par l'enseignant + textes reformulables */
@@ -30,9 +30,11 @@ function normConfig(c){
     niveaux: (f.niveaux && f.niveaux.length ? f.niveaux : ['Insuffisant', 'Fragile', 'Satisfaisant', 'Très bon']).slice(0, 6) }));
   /* paramètres libres réglés par l'enseignant (longueur de piste, charge…) : utilisables dans les calculs avec {id} */
   c.parametres = (c.parametres || []).filter(p => p && p.id).map((p, i) => ({ id: p.id, label: p.label || p.id, unit: p.unit || '', def: +(p.def ?? 0), min: p.min != null ? +p.min : null, max: p.max != null ? +p.max : null, step: +(p.step || 1), code: 'P' + (i + 1) }));
+  /* v1.10 · données propres à chaque élève (VMA, record, charge maximale…) : saisies par l'enseignant, utilisables dans les calculs avec {id} */
+  c.perso = (c.perso || []).filter(p => p && p.id).map((p, i) => ({ id: p.id, label: p.label || p.id, unit: p.unit || '', def: p.def != null ? +p.def : null, min: p.min != null ? +p.min : 0, max: p.max != null ? +p.max : 999, step: +(p.step || 1), code: 'D' + (i + 1) }));
   // les calculs désignent les saisies par {identifiant} : remplacés ici par des codes internes
   c.fields.forEach((f, i) => { if (!f.code || f.code.length > 3) f.code = 'V' + (i + 1); });
-  c.fields.forEach(f => { if (f.formula) f.formula = f.formula.replace(/\{([^}]+)\}/g, (m, id) => { const x = c.fields.find(y => y.id === id); return x ? x.code : (c.parametres.find(y => y.id === id) || {}).code || 'INCONNU'; }); });
+  c.fields.forEach(f => { if (f.formula) f.formula = f.formula.replace(/\{([^}]+)\}/g, (m, id) => { const x = c.fields.find(y => y.id === id); return x ? x.code : (c.parametres.find(y => y.id === id) || c.perso.find(y => y.id === id) || {}).code || 'INCONNU'; }); });
   c.mode = c.mode === 'seance' ? 'seance' : 'cycle'; if (c.mode === 'seance') c.lessons = 1;
   c.tools = c.tools || {}; Object.keys(c.tools).forEach(k => { if (c.tools[k] && c.tools[k].on === false) delete c.tools[k]; });
   c.roles = (c.roles || []).filter(r => r && r.n); c.rotate = c.rotate !== false;
@@ -64,6 +66,12 @@ const FIELDS = CFG.fields;
 const SEANCE = CFG.mode === 'seance';
 const TOOLS_ON = CFG.tools;
 const INPUTS = FIELDS.filter(f => f.type !== 'calc');
+/* v1.10 · modules branchés sur le socle (champs.js, pdf.js) : { entry, entryEnd, home, build, apply, demo, demoEnd, hide, sheet, packet, tabs, views }.
+   Une appli sans ces deux fichiers fonctionne comme avant. */
+const MODS = [];
+const modHTML = (k, ...a) => MODS.map(m => m[k] ? m[k](...a) || '' : '').join('');
+const modRun = (k, ...a) => MODS.forEach(m => m[k] && m[k](...a));
+const modGet = (k, id) => { for (const m of MODS) if (m[k] && m[k][id]) return m[k][id]; return null; };
 const fieldById = id => { if (id && id[0] === '~') return pjField(id.slice(1)); return FIELDS.find(f => f.id === id) || null; };
 /* v1.9 · « ~id » = la valeur PRÉVUE de la saisie id : même contrôle, une seule valeur pour la leçon (un temps se règle à la seconde) */
 function pjField(id){ const f = FIELDS.find(x => x.id === id); if (!f) return null;
@@ -176,11 +184,11 @@ const COLORS = [
 const DEFAULT_SETTINGS = { nbLessons: CFG.lessons, current:1, className:'', nbGroups:1 };
 const noteOf = (n, sid) => S.notes?.[n]?.[sid] || '';
 function newClassState(name, id){
-  return { id: id || rnd(4), settings:{ ...DEFAULT_SETTINGS, className: name || '' }, students:[], lessons:{}, results:{}, targets:{}, hist:{}, notes:{}, comp:{}, frl:{}, params:{}, pev:{}, grpHist:[] };
+  return { id: id || rnd(4), settings:{ ...DEFAULT_SETTINGS, className: name || '' }, students:[], lessons:{}, results:{}, targets:{}, hist:{}, notes:{}, comp:{}, frl:{}, params:{}, pev:{}, perso:{}, sits:{}, grpHist:[] };
 }
 function normClass(c){
   c.settings = { ...DEFAULT_SETTINGS, ...(c.settings || {}) };
-  ['students','lessons','results','targets','hist','notes','comp','frl','params','pev','grpHist'].forEach(k => { if (!c[k]) c[k] = (['students','grpHist'].includes(k) ? [] : {}); });
+  ['students','lessons','results','targets','hist','notes','comp','frl','params','pev','perso','sits','grpHist'].forEach(k => { if (!c[k]) c[k] = (['students','grpHist'].includes(k) ? [] : {}); });
   c.students.forEach(x => { if (x.grp == null) x.grp = 0; });
   if (SEANCE) { c.settings.nbLessons = 1; c.settings.current = 1; }
   return c;
@@ -245,6 +253,7 @@ function res(n, sid){ return (S.results[n] && S.results[n][sid]) || null; }
 /* réglages d'affichage (Paramètres du cycle) et paramètres libres de l'enseignant */
 const on = k => !(ROOT.hide || {})[k];
 const paramVal = p => { const v = S.params?.[p.id]; return v == null || v === '' ? p.def : +v; };
+const persoVal = (id, sid) => { const p = CFG.perso.find(x => x.id === id), v = S.perso?.[sid]?.[id]; return v != null && v !== '' ? +v : p ? p.def : null; };
 const shownF = f => !(f.type === 'criteres' && !on('piliers'));
 const tgtOf = (sid, f) => f.target && on('cibles') ? targetOf(sid, f) : null;
 /* Chaque case saisie (une saisie, ou un essai d'une saisie) garde l'heure de sa dernière modification :
@@ -286,7 +295,7 @@ const AGG_N = { best:'meilleure', mean:'moyenne', last:'dernière', sum:'total',
 /* Valeurs d'un élève pour une leçon : t = par tentative, L = valeur de la leçon (champs calculés compris) */
 function calcAll(n, sid){
   const k = tries(n), t = Array.from({ length:k }, () => ({})), L = {}, sT = t.map(() => ({})), sL = {};
-  CFG.parametres.forEach(p => sL[p.code] = paramVal(p));
+  CFG.parametres.forEach(p => sL[p.code] = paramVal(p)); CFG.perso.forEach(p => sL[p.code] = persoVal(p.id, sid));
   INPUTS.forEach(f => {
     const cv = x => f.type === 'criteres' ? critPct(x) : x;
     if (f.per === 'try') { const a = Array.from({ length:k }, (_, j) => cv(rawVal(n, sid, f, j))); a.forEach((v, j) => { t[j][f.id] = v; sT[j][f.code] = v; }); L[f.id] = aggF(f, a); }
@@ -806,9 +815,10 @@ function render(){
   if (typeof MIR !== 'undefined' && MIR.stream && !(v === 'tool' && UI.tool === 'miroir')) mirrorStop();   // caméra du miroir coupée en quittant l'outil
   if (!ROOT.role) { setTop(CFG.name, 'Choix du rôle de la tablette'); m.innerHTML = viewRole(); return; }
   const prof = isProf();
-  if (!prof && !['home','saisie','entry','send','receive','tools','tool'].includes(v)) v = UI.view = 'home';
+  if (!prof && !['home','saisie','entry','send','receive','tools','tool'].includes(v) && !modGet('views', v)) v = UI.view = 'home';
   if (prof && !UI.profUnlocked && !['home','tools','tool','saisie','entry'].includes(v)) v = UI.view = 'home';
   if (prof && UI.profUnlocked && v === 'home') { v = UI.view = 'prof'; UI.profTab = 'menu'; }
+  if (modGet('views', v)) { modGet('views', v)(m); return; }
   if (v === 'home') { setTop(CFG.name, prof ? 'Tablette enseignant' : 'Tablette élève'); m.innerHTML = prof ? viewHomeProfLocked() : viewHomeEleve(); }
   else if (v === 'saisie') { setTop('Saisie · ' + lessonLabel(curLesson()), className(), prof && UI.profUnlocked ? hubBtn() : homeBtn); m.innerHTML = viewSaisie(); }
   else if (v === 'tools') { setTop('⏱ Outils', className(), prof && UI.profUnlocked ? hubBtn() : homeBtn); m.innerHTML = viewTools(); }
@@ -832,7 +842,7 @@ function lessonBanner(){
     <div class="muted">${S.students.length} élève(s)${lesson(curLesson()).title ? ' · ' + esc(lesson(curLesson()).title) : ''}${!isProf() && rs ? ' · ' + LECON + ' reçue à ' + new Date(rs.at).toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }) : ''}</div></div>`;
 }
 function viewHomeEleve(){
-  const ready = S.students.length > 0;
+  const ready = S.students.length > 0, own = modHTML('homeOwn'); if (own) return own;
   return `<div class="home"><img class="home-logo" src="${ICON}" alt="">
     ${ready ? lessonBanner() : `<div class="home-lesson"><div class="big">📷 ➜ ${LECON === 'séance' ? 'Séance' : 'Leçon'} ?</div></div>`}
     <div class="home-grid ${elTools().length && on('outils') ? 'four' : ''}">
@@ -880,7 +890,7 @@ function viewEntry(){
     <div class="muted">${a ? `<span class="tag ${ATT[a].cls}">${ATT[a].n}</span> ` : ''}${ro && on('roles') ? `<span class="tag role">${esc(ro.n)}</span> ${esc(ro.d || '')}` : ''}${S.rt === n ? ' <span class="tag rt">🔁 Rattrapage</span>' : ''}</div></div>
     <span id="saved-flag" class="saved"></span></div>`;
   if (FRS.length && !SEANCE) h += frStrip(sid);
-  h += vidCard(n, sid) + pjCard(n, sid);
+  h += modHTML('entry', n, sid) + vidCard(n, sid) + pjCard(n, sid);
   FIELDS.forEach(f => {
     if ((!f.show && !isProf()) || !shownF(f)) return;
     const t = tgtOf(sid, f), pv = prev ? lessonVal(prev, sid, f) : null, Lv = C.L[f.id];
@@ -898,7 +908,7 @@ function viewEntry(){
     if (f.double && isProf() && UI.profUnlocked) h += pevRow(n, sid, f);
     h += '</div>';
   });
-  h += pjCompare(n, sid) + obsCard(n, sid);
+  h += pjCompare(n, sid) + modHTML('entryEnd', n, sid) + obsCard(n, sid);
   if (isProf() && UI.profUnlocked) h += `<div class="card"><h3>📝</h3>
     <textarea id="prof-note" rows="2" style="width:100%" placeholder="Comportement, progrès, conseil, blessure…">${esc(noteOf(n, sid))}</textarea>
     <div class="btn-row">${['Très bon investissement','Progrès nets','Manque d\'engagement','Bavardages','Bon rôle d\'observateur','À encourager'].map(t => `<button class="chip small-chip" data-action="quickNote" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
@@ -952,7 +962,8 @@ const PSECT = {
   prep:   { ico:'🛠', t:SEANCE ? 'Préparer la séance' : 'Préparer le cycle', tabs:['classe','groupes','lecons','piliers','cibles','fiches','demo'] },
   jour:   { ico:'🧰', t:SEANCE ? 'Ma séance' : 'Ma leçon', tabs:['hub','lecon','appel','roles','qr','saisie','recup','fin'] },
   bilans: { ico:'📊', t:'Suivi et bilans', tabs:['resultats','bilanL','projet','classement','filrouge','notes','export'] } };
-const tabOK = k => !!PTABS[k] && (k !== 'filrouge' || FRS.length) && (k !== 'cibles' || on('cibles')) && (k !== 'roles' || on('roles')) && (k !== 'projet' || on('projet'));
+const tabOK = k => !!PTABS[k] && (k !== 'filrouge' || FRS.length) && (k !== 'cibles' || on('cibles')) && (k !== 'roles' || on('roles')) && (k !== 'projet' || on('projet'))
+  && !({ boucles:1, exos:1 }[k] && !on('boucle')) && !({ catalogue:1, catset:1 }[k] && !on('catalogue')) && (k !== 'securite' || on('securite')) && (k !== 'maison' || on('maison'));
 const tabName = k => k === 'filrouge' ? frTabName() : PTABS[k].n;
 function sectOf(tab){ return Object.keys(PSECT).find(k => PSECT[k].tabs.includes(tab)) || (tab === 'frDetail' ? 'bilans' : null); }
 /* état d'une leçon : 📝 à préparer · ▶️ en cours (appel, QR ou saisies) · ✅ terminée (repère ; rien n'est figé) */
@@ -972,7 +983,7 @@ const bigSect = sec => bigBtn(PSECT[sec].ico, PSECT[sec].t, `data-action="tab" d
 function viewProf(){
   const t = UI.profTab, sec = sectOf(t);
   if (t === 'menu' || !sec) { UI.profTab = 'menu'; return profMenu(); }
-  const fn = { hub:profHub, lecon:profLecon, fin:profFin, groupes:profGroupes, bilanL:profBilanL, projet:profProjet, filrouge:profFilRouge, frDetail:() => frDetailView(UI.sid), classe:profClasse, lecons:profLecons, appel:profAppel, cibles:profCibles, roles:profRoles, qr:profQR, recup:profRecup, resultats:profResultats, classement:profClassement, notes:profNotes, export:profExport, fiches:profFiches, demo:profDemo, piliers:profPiliers }[t];
+  const fn = { hub:profHub, lecon:profLecon, fin:profFin, groupes:profGroupes, bilanL:profBilanL, projet:profProjet, filrouge:profFilRouge, frDetail:() => frDetailView(UI.sid), classe:profClasse, lecons:profLecons, appel:profAppel, cibles:profCibles, roles:profRoles, qr:profQR, recup:profRecup, resultats:profResultats, classement:profClassement, notes:profNotes, export:profExport, fiches:profFiches, demo:profDemo, piliers:profPiliers }[t] || modGet('tabs', t);
   return sectHeader(sec) + (fn ? fn() : '');
 }
 function profMenu(){
@@ -1096,7 +1107,7 @@ function waitList(){
 }
 function profRecup(){
   return `<div class="card" id="wait-box">${waitList()}</div><div id="scan-area"></div>
-    <div class="btn-row center-row" style="margin-top:12px"><label class="btn ico-btn" aria-label="Importer un fichier" title="Importer un fichier">📂<input type="file" id="file-sync" accept=".json,application/json" hidden></label></div>` + flowNext('fin');
+    <div class="btn-row center-row" style="margin-top:12px"><label class="btn ico-btn" aria-label="Importer un fichier" title="Importer un fichier">📂<input type="file" id="file-sync" accept=".json,.pdf,application/json,application/pdf" hidden></label></div>` + flowNext('fin');
 }
 function profResultats(){
   const n = UI.resL || curLesson(), ls = Array.from({ length:S.settings.nbLessons }, (_, i) => i + 1), shown = FIELDS;
@@ -1547,7 +1558,7 @@ function paramsCard(){
 const HIDEABLE = () => [
   CRIT_F.length && ['piliers', '👀 Piliers et critères observés'], TFIELDS.length && ['cibles', '🎯 Cibles des élèves'], CFG.roles.length && ['roles', '🎭 Rôles'],
   Object.keys(TOOLS_ON).length && ['outils', '🧰 Outils sur les tablettes élèves'], !SEANCE && ['graphes', '📊 Graphiques de progression des élèves'],
-  CFG.evalObs && ['obs', '👀 Évaluation de l\'observateur par le pratiquant'], FIELDS.some(f => f.prevu) && ['projet', '🔮 Prévu et réalisé'], CFG.video && ['video', '🎥 Vidéo différée des passages'] ].filter(Boolean);
+  CFG.evalObs && ['obs', '👀 Évaluation de l\'observateur par le pratiquant'], FIELDS.some(f => f.prevu) && ['projet', '🔮 Prévu et réalisé'], CFG.video && ['video', '🎥 Vidéo différée des passages'], ...MODS.flatMap(m => m.hide || []) ].filter(Boolean);
 function displayCard(){
   const L = HIDEABLE(); if (!L.length) return '';
   return `<div class="card"><h3>👁 Fonctions affichées</h3>
@@ -1575,9 +1586,10 @@ function makeDemoClass(){
       const v = {}; INPUTS.forEach(f => { v[f.id] = f.per === 'try' ? Array.from({ length:tries(l) }, () => val(f, s, l)) : val(f, s, l); });
       const pj = FIELDS.filter(f => f.prevu); if (pj.length) { v._pj = { ok:1 }; pj.forEach(f => v._pj[f.id] = val(f, s, l)); }
       if (CFG.evalObs) { const m = S.students.filter(x => x.grp === s.grp && x.id !== s.id); const by = m[(i + l) % m.length]; if (by) v._obs = { by: by.id, lv: 1 + Math.floor(Math.random() * 4) }; }
+      modRun('demo', v, s, l, i);
       S.results[l][s.id] = { v, ts: now(), d:'demo' }; }); }
   TFIELDS.forEach(f => S.students.forEach(s => { const x = lessonVal(1, s.id, f); if (x != null) (S.targets[s.id] = S.targets[s.id] || {})[f.id] = x; }));
-  save(); toast('🧪 Classe de démonstration créée (18 élèves, données fictives)', 3500);
+  modRun('demoEnd'); save(); toast('🧪 Classe de démonstration créée (18 élèves, données fictives)', 3500);
 }
 
 /* ---------- Sauvegarde codée (lisible seulement par l'appli) et rappel ---------- */
@@ -1725,11 +1737,12 @@ function buildSeance(n, ids){
     for (let k = 1; k < n; k++) { if (!hasData(k, s.id)) continue; (hist[s.id] = hist[s.id] || {})[k] = FIELDS.map(f => { const v = lessonVal(k, s.id, f); return v == null ? null : r10(v, 3); }); }
   });
   const roles = CFG.roles.length ? Object.fromEntries(list.map(s => [s.id, roleIdx(n, s.id)]).filter(x => x[1] != null)) : null;
-  return { k:'seance', a:CFG.id, an:CFG.name, cid:S.id, cn:className(), pin:ROOT.pin, nbL:S.settings.nbLessons, cur:n, ng:nbGroups(),
+  const p = { k:'seance', a:CFG.id, an:CFG.name, cid:S.id, cn:className(), pin:ROOT.pin, nbL:S.settings.nbLessons, cur:n, ng:nbGroups(),
     L:{ t:L.title, tr:L.tries, ev:L.ev, fi:L.fiches }, st: list.map(s => [s.id, nameOf(s.id), s.grp || 0, ids ? 0 : attOf(n, s.id)]), tg, hist, ro:roles, rt: ids ? 1 : 0,
     pa: S.params || {}, hd: ROOT.hide || {}, pp: CFG.evalObs ? Object.fromEntries(list.map(s => [s.id, habitualPartner(s.id)]).filter(x => x[1])) : null,
     frs: FRS.length ? Object.fromEntries(list.map(s => [s.id, Object.fromEntries(FRS.map(fr => [fr.id, Array.from({ length:n - 1 }, (_, i) => { const f = frLesson(fr, i + 1, s.id); return f && f.lv || 0; })]))])) : null,
     bc: (k => k ? bcData(k) : null)(prevBilanLesson(n)), fo: ROOT.frOff || [], u: appURL() || '' };
+  modRun('build', p, n, list); return p;
 }
 function targetClass(cid, name, create){
   if (cid && ROOT.classes[cid]) return ROOT.classes[cid];
@@ -1748,6 +1761,7 @@ function applySeance(p){
   L.att = {}; p.st.forEach(a => { if (a[3]) L.att[a[0]] = a[3]; });
   L.role = { ...(p.ro || {}) }; L.roleS = !!p.ro;
   S.targets = p.tg || {}; S.hist = p.hist || {}; S.frs = p.frs || null; S.bc = p.bc || null; ROOT.frOff = p.fo || []; S.params = p.pa || {}; ROOT.hide = p.hd || {}; S.pp = p.pp || null; S.rt = p.rt ? p.cur : null; if (p.u) ROOT.appUrl = p.u; refreshFRS();
+  modRun('apply', p);
   ROOT.seance = { cid:S.id, n:p.cur, at:now() };
   save(); toast(p.rt ? `🔁 Rattrapage reçu : leçon ${p.cur}` : `✓ Leçon reçue : ${className()} · leçon ${p.cur}`, 3500);
   go('home');
@@ -1792,6 +1806,7 @@ function mergeRes(R){
 async function applyPacket(p){
   if (!p || !p.k) throw new Error('Données non reconnues');
   if (p.a && p.a !== CFG.id) throw new Error(`Ce QR vient d'une autre appli (${p.an || p.a})`);
+  const mp = modGet('packet', p.k); if (mp) return mp(p);
   if (p.k === 'seance') { if (isProf()) throw new Error('QR de la leçon : à scanner sur les tablettes élèves'); return applySeance(p); }
   if (p.k === 'res') {
     if (!isProf()) throw new Error('QR des saisies : à scanner sur la tablette enseignant');
@@ -1816,7 +1831,7 @@ async function afterSend(){
 function viewReceive(){
   return `<div class="card strong center"><b style="font-size:20px">📷 Scanne le QR de la leçon affiché par l'enseignant</b></div>
     <div id="scan-area"></div>
-    <div class="btn-row" style="justify-content:center;margin-top:12px"><label class="btn">📂 Importer un fichier (.json)<input type="file" id="file-sync" accept=".json,application/json" hidden></label></div>`;
+    <div class="btn-row" style="justify-content:center;margin-top:12px"><label class="btn">📂 Importer un fichier<input type="file" id="file-sync" accept=".json,.pdf,application/json,application/pdf" hidden></label></div>`;
 }
 function afterReceive(){ startScan($('#scan-area'), ['S'], async p => applyPacket(p)); }
 function afterProf(){
@@ -1830,7 +1845,7 @@ function afterProf(){
 }
 async function importSyncFile(file){
   try {
-    let obj = JSON.parse(await file.text());
+    let obj = modGet('files', 'pdf') && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') ? await modGet('files', 'pdf')(file) : JSON.parse(await file.text());
     if (obj.neps === 'sauvegarde') obj = await decodeBackup(obj);
     if (obj.k) await applyPacket(obj);
     else if (obj.classes) {
@@ -1933,6 +1948,7 @@ function exportExcel(){
       FRS.forEach(fr => { for (let l = 1; l <= (SEANCE ? 1 : nL); l++) { const f = frLesson(fr, l, s.id); r.push(f && f.at ? ATT[f.at].n : f && f.lv ? COMP_LV[f.lv].n : ''); }
         const m = frMoy(fr, s.id), sg = frSuggest(fr, s.id), fi = frFinal(fr, s.id); r.push(m == null ? '' : r10(m, 2), sg ? COMP_LV[sg].n : '', fi ? COMP_LV[fi].n : ''); }); return r; })]), 'Fils rouges');
   }
+  MODS.forEach(m => { const t = m.sheet && m.sheet(); (t || []).forEach(([nm, rows]) => { if (rows.length > 1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), nm.slice(0, 31)); }); });
   XLSX.writeFile(wb, `${CFG.short} - ${className()}.xlsx`.replace(/[\\/:*?"<>|]/g, '-'));
 }
 async function downloadBackup(){ ROOT.lastBackup = now(); save(); await downloadJSON(await encodeBackup({ ...ROOT, app:CFG.id }), `${CFG.short}-sauvegarde-${new Date().toISOString().slice(0,10)}.neps`); rerender(); }
@@ -2031,7 +2047,7 @@ const ACT = {
     m.querySelector('[data-c="ok"]').onclick = () => { const rows = m.querySelector('#paste-in').value.split(/\r?\n/).map(l => l.split(/\t|;/)); closeModal(); addStudents(parseStudents(rows)); }; },
   addStudent: async () => { const n = await textBox('NOM Prénom', ''); if (n) addStudents(parseStudents([[n]])); },
   editStudent: async d => { const s = student(d.sid); const n = await textBox('NOM Prénom', `${s.nom} ${s.prenom}`); if (!n) return; const p = parseStudents([[n]])[0]; if (p) { s.nom = p.nom; s.prenom = p.prenom; save(); rerender(); } },
-  delStudent: async d => { if (await confirmBox('Retirer ' + esc(nameOf(d.sid)) + ' ?', 'Ses saisies seront effacées.', 'Retirer', true)) { S.students = S.students.filter(s => s.id !== d.sid); Object.values(S.results).forEach(r => delete r[d.sid]); delete S.targets[d.sid]; save(); rerender(); } },
+  delStudent: async d => { if (await confirmBox('Retirer ' + esc(nameOf(d.sid)) + ' ?', 'Ses saisies seront effacées.', 'Retirer', true)) { S.students = S.students.filter(s => s.id !== d.sid); Object.values(S.results).forEach(r => delete r[d.sid]); delete S.targets[d.sid]; delete S.perso[d.sid]; delete S.sits[d.sid]; save(); rerender(); } },
   nbGroups: d => { S.settings.nbGroups = Math.max(1, Math.min(CFG.maxGroups, nbGroups() + +d.d)); S.students.forEach(s => { if ((s.grp || 0) >= S.settings.nbGroups) s.grp = 0; }); save(); rerender(); },
   cycleGrp: d => { const s = student(d.sid); s.grp = ((s.grp || 0) + 1) % nbGroups(); save(); rerender(); },
   autoGroups: async () => { if (!(await confirmBox('Répartir automatiquement ?', `Les élèves seront répartis dans ${nbGroups()} groupes (ordre alphabétique).`, 'Répartir'))) return;
@@ -2075,9 +2091,9 @@ const ACT = {
   hideT: d => { ROOT.hide[d.k] = !ROOT.hide[d.k]; if (!ROOT.hide[d.k]) delete ROOT.hide[d.k]; save(); rerender(); toast('Pensez à renvoyer le QR de la ' + LECON + ' aux tablettes'); },
   newCycle: async () => { const nm = await textBox('Nom de la nouvelle classe / du nouveau cycle', className() + ' (nouveau cycle)'); if (!nm) return;
     const keep = await choiceBox('Élèves', 'Garder la même liste d\'élèves ?', [{ label:'Liste vide (nouvelle classe)', value:'vide', cls:'primary' }, { label:'Mêmes élèves', value:'meme' }]); if (!keep) return;
-    const o = S, c = newClassState(nm); c.settings = { ...o.settings, className:nm, current:1 }; c.params = { ...(o.params || {}) };
+    const o = S, c = newClassState(nm); c.settings = { ...o.settings, className:nm, current:1 }; c.params = JSON.parse(JSON.stringify(o.params || {}));
     Object.entries(o.lessons).forEach(([n, L]) => c.lessons[n] = { title:L.title, tries:L.tries, ev:L.ev, att:{}, role:{}, shift:0 });
-    if (keep === 'meme') c.students = o.students.map(s => ({ ...s }));
+    if (keep === 'meme') { c.students = o.students.map(s => ({ ...s })); c.perso = JSON.parse(JSON.stringify(o.perso || {})); }
     ROOT.classes[c.id] = c; useClass(c.id); save(); go('prof', { profTab:'classe' }); toast('✓ Nouveau cycle prêt : ' + nm); },
   demoClass: async () => { if (!(await confirmBox('Créer la classe de démonstration ?', '18 élèves fictifs avec des résultats sur les premières leçons. Vos classes ne sont pas modifiées.', 'Créer'))) return; makeDemoClass(); go('prof', { profTab:'menu' }); },
   agPropose: () => showGroupProposal(),
