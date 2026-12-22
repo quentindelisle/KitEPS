@@ -1,6 +1,6 @@
 /* =====================================================================
    Outils de séance — moteur N'EPS (Fabrique N'EPS)
-   Minuteur, chronomètre à tours, intervalles, rotation d'ateliers,
+   Minuteur, chronomètre à tours, séances minutées, rotation d'ateliers,
    tirage au sort, équipes, tableau de score, compteur de tours.
    Les outils continuent de tourner quand on revient aux saisies.
    ===================================================================== */
@@ -28,14 +28,13 @@ const TCFG = k => TOOLS_ON[k] || {};
 const TS = {
   timer:{ dur:60, endAt:0, left:60, run:false, last:null },
   chrono:{ run:false, t0:0, acc:0, laps:[] },
-  interval:{ work:+TCFG('interval').work || 30, rest:+TCFG('interval').rest ?? 15, rounds:+TCFG('interval').rounds || 8, phase:'idle', round:0, endAt:0, left:0, run:false, last:null },
+  interval:{ f:'fixe', phase:'idle', i:0, segs:[], endAt:0, left:0, run:false, last:null, tours:0, marges:{}, pick:null, pickKey:'' },
   rotation:{ rot:0, phase:'idle', endAt:0, left:0, run:false, last:null },
   tirage:{ drawn:[], cur:null, noRep:true, g:null, anim:false },
   equipes:{ n:+TCFG('equipes').n || 4, mode:'hasard', f:'', teams:null },
   score:{ a:0, b:0, run:false, t0:0, acc:0 },
   tours:{ run:false, t0:0, laps:{}, g:null }, miroir:{},
 };
-if (TS.interval.rest !== TS.interval.rest) TS.interval.rest = 15;
 const rotAteliers = () => String(TCFG('rotation').ateliers || 'Atelier 1\nAtelier 2\nAtelier 3').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 const elTools = () => Object.keys(TOOL_DEFS).filter(k => TOOLS_ON[k] && TOOLS_ON[k].el);
 const myTools = () => Object.keys(TOOL_DEFS).filter(k => TOOLS_ON[k] && (isProf() || TOOLS_ON[k].el));
@@ -46,7 +45,7 @@ function viewTools(){
 }
 function toolStatus(k){ const s = TS[k];
   if (k === 'timer' && s.run) return '⏳ ' + mmss(s.left); if (k === 'chrono' && s.run) return '⏱ en cours';
-  if (k === 'interval' && s.run) return (s.phase === 'work' ? '💪 ' : '😮‍💨 ') + mmss(s.left); if (k === 'rotation' && s.run) return '🔄 ' + mmss(s.left);
+  if (k === 'interval' && s.run) return (s.phase === 'rest' ? '😮‍💨 ' : '💪 ') + mmss(s.left); if (k === 'rotation' && s.run) return '🔄 ' + mmss(s.left);
   if (k === 'score' && (s.a || s.b)) return `${s.a} – ${s.b}`; if (k === 'miroir') return MIR.stream ? '🔴 en cours' : ''; if (k === 'tours' && s.run) return '🏃 en cours'; return ''; }
 
 /* ---------- Horloge commune ---------- */
@@ -56,10 +55,10 @@ setInterval(() => {
   const T = TS.timer; if (T.run) { T.left = T.endAt - t; const c = Math.ceil(T.left);
     if (c !== T.last) { if (c <= 3 && c > 0) beepShort(); T.last = c; }
     if (T.left <= 0) { T.run = false; T.left = 0; beepEnd(); keepAwake(false); if (UI.view === 'tool' && UI.tool === 'timer') rerender(); } }
-  /* intervalles */
+  /* séances minutées */
   const I = TS.interval; if (I.run) { I.left = I.endAt - t; const c = Math.ceil(I.left);
     if (c !== I.last) { if (c <= 3 && c > 0) beepShort(); I.last = c; }
-    if (I.left <= 0) intervalNext(t); }
+    if (I.left <= 0) intervalNext(); }
   /* rotation */
   const R = TS.rotation; if (R.run) { R.left = R.endAt - t; const c = Math.ceil(R.left);
     if (c !== R.last) { if (c <= 3 && c > 0) beepShort(); R.last = c; }
@@ -104,31 +103,135 @@ function chronoBind(){ $$('[data-ch]').forEach(b => b.onclick = () => { const C 
   rerender(); }); }
 function chronoTick(){ if (TS.chrono.run) setTxt('ch-t', mmssc(chrNow())); }
 
-/* ---------- Intervalles (travail / récupération) ---------- */
-function intervalNext(t){
+/* ---------- Séances minutées (v1.9) : Tabata, EMOM, AMRAP, blocs ----------
+   L'enseignant choisit le format et ses réglages (S.params.sm, envoyé aux tablettes avec le QR de la leçon) ;
+   ⓘ ouvre l'explication de chaque format, seulement dans l'interface prof. L'élève choisit un format et lance.
+   Une séance = une suite de temps { n, k, d, m } ; k = prep · chauf · work · rest · cool (couleur). */
+const SM_F = { fixe:{ n:'Tabata · 30/30', ico:'⚡' }, emom:{ n:'EMOM', ico:'🕐' }, amrap:{ n:'AMRAP', ico:'🔁' }, blocs:{ n:'Blocs', ico:'🧱' } };
+const SM_K = { chauf:'Échauffement', work:'Effort', rest:'Récupération', cool:'Retour au calme' };
+const SM_PRESETS = [['Tabata', 20, 10, 8], ['30/30', 30, 30, 10], ['45/15', 45, 15, 8], ['Gainage 3×1 min', 60, 30, 3]];
+const SM_INFO = {
+  fixe:{ t:'Tabata et intervalles réguliers', p:'Un temps de travail et un temps de récupération, toujours les mêmes, répétés plusieurs fois.',
+    o:'Tenir un effort intense par petites doses. Toute la classe démarre et s\'arrête en même temps.',
+    r:['Travail : la durée de l\'effort.', 'Récupération : plus elle est courte, plus c\'est difficile.', 'Séries : le nombre de répétitions du travail.', 'Les pastilles règlent tout d\'un coup : Tabata = 20 s de travail, 10 s de récupération, 8 fois.'],
+    e:'Montées de genoux, 20 s d\'effort et 10 s de récupération, 8 fois : un peu moins de 4 minutes.',
+    a:'Le Tabata est très intense : échauffement avant, exercice simple et bien maîtrisé. Pour débuter, préférer 30/30 ou moins de séries.' },
+  emom:{ t:'EMOM : une tâche par minute', p:'« Every Minute On the Minute » : à chaque minute, une nouvelle tâche commence. L\'élève la fait, puis récupère jusqu\'à la minute suivante.',
+    o:'Apprendre à gérer son effort : aller trop vite fatigue, aller trop lentement supprime le repos.',
+    r:['Durée : le nombre de minutes, donc de tâches à faire.', 'Tâches : une par ligne. L\'appli les enchaîne dans l\'ordre puis recommence.', 'L\'élève touche « J\'ai fini » : l\'appli affiche le repos qu\'il a gagné, puis sa moyenne à la fin.'],
+    e:'8 minutes : 10 squats la première minute, 8 pompes la suivante, puis on recommence.',
+    a:'La tâche doit tenir en 30 à 40 s. Si un élève n\'a plus de repos, baisser le nombre de répétitions.' },
+  amrap:{ t:'AMRAP : le plus de tours possible', p:'« As Many Rounds As Possible » : un temps fixe et un circuit d\'exercices. L\'élève enchaîne les tours sans pause imposée.',
+    o:'Se fixer un nombre de tours et garder une allure régulière. Le résultat se compare d\'une leçon à l\'autre.',
+    r:['Durée : le temps total.', 'Exercices du tour : un par ligne, avec le nombre de répétitions.', 'L\'élève touche « Tour terminé » à chaque tour ; ↩ enlève un tour compté par erreur.'],
+    e:'10 minutes : 10 squats, 8 pompes, 20 montées de genoux.',
+    a:'La vitesse abîme vite le geste. Un observateur peut valider chaque tour : un tour mal fait ne compte pas.' },
+  blocs:{ t:'Blocs : ta séance sur mesure', p:'Des temps de durées différentes, dans l\'ordre que tu choisis : échauffement, efforts, récupérations, retour au calme.',
+    o:'Construire une séance entière, ou un effort qui change : pyramide, allures différentes, course en durée fractionnée.',
+    r:['Touche un bouton en bas pour ajouter un bloc.', '− et + changent la durée de 15 s en 15 s.', '↑ fait monter un bloc, ✕ le retire.', 'Le nom d\'un bloc se modifie : c\'est ce que l\'élève lit pendant l\'effort.'],
+    e:'Échauffement 3 min, allure soutenue 4 min, récupération 1 min 30, allure soutenue 4 min, retour au calme 2 min.',
+    a:'Vérifier la durée totale affichée en haut : elle doit laisser le temps de l\'installation et du bilan.' } };
+const smLines = x => (Array.isArray(x) ? x : String(x || '').split(/\r?\n/)).map(s => String(s).trim()).filter(Boolean);
+const smNum = (v, d, a, b) => { v = v === '' || v == null ? NaN : +v; return Math.max(a, Math.min(b, isFinite(v) ? v : d)); };
+/* réglages en cours : ceux de l'enseignant (S.params.sm), sinon ceux de activite.js, sinon des valeurs de départ */
+function smCfg(){
+  const c = TCFG('interval'), p = (S && S.params && S.params.sm) || {}, E = { ...(c.emom || {}), ...(p.emom || {}) }, A = { ...(c.amrap || {}), ...(p.amrap || {}) };
+  const bl = (Array.isArray(p.blocs) ? p.blocs : Array.isArray(c.blocs) ? c.blocs : []).filter(b => b && SM_K[b[1]] && +b[2] > 0).map(b => [String(b[0] || SM_K[b[1]]), b[1], +b[2]]);
+  return { f: SM_F[p.f] ? p.f : SM_F[c.format] ? c.format : 'fixe',
+    work:smNum(p.work ?? c.work, 30, 5, 3600), rest:smNum(p.rest ?? c.rest, 15, 0, 3600), rounds:smNum(p.rounds ?? c.rounds, 8, 1, 99),
+    emom:{ min:smNum(E.min, 8, 1, 60), ex: smLines(E.ex).length ? smLines(E.ex) : ['10 squats', '8 pompes'] },
+    amrap:{ min:smNum(A.min, 10, 1, 60), ex: smLines(A.ex).length ? smLines(A.ex) : ['10 squats', '8 pompes', '20 montées de genoux'] },
+    blocs: bl.length ? bl : [['Échauffement', 'chauf', 180], ['Allure soutenue', 'work', 240], ['Récupération', 'rest', 90], ['Allure soutenue', 'work', 240], ['Retour au calme', 'cool', 120]] };
+}
+const smEdit = () => isProf() && UI.profUnlocked;
+/* format affiché : celui de l'enseignant, ou celui que l'élève a touché (oublié dès qu'une autre leçon ou d'autres réglages arrivent) */
+const smKey = () => [S.id, curLesson(), JSON.stringify((S.params || {}).sm || 0)].join('|');
+const smFmt = () => { const I = TS.interval; return !smEdit() && I.pick && I.pickKey === smKey() ? I.pick : smCfg().f; };
+function smSet(fn){ const c = smCfg(); fn(c); S.params = S.params || {}; S.params.sm = c; save(); smReset(); rerender(); }
+function smReset(){ Object.assign(TS.interval, { run:false, phase:'idle', i:0, left:0, last:null, segs:[], tours:0, marges:{} }); keepAwake(false); }
+function smSegs(f, c){
+  if (f === 'emom') return Array.from({ length:c.emom.min }, (_, i) => ({ n:c.emom.ex[i % c.emom.ex.length], k:'work', d:60, m:`Minute ${i + 1} / ${c.emom.min}` }));
+  if (f === 'amrap') return [{ n:'Enchaîne les tours', k:'work', d:c.amrap.min * 60, m:'' }];
+  if (f === 'blocs') return c.blocs.map(([n, k, d], i) => ({ n, k, d, m:`Bloc ${i + 1} / ${c.blocs.length}` }));
+  const L = []; for (let i = 1; i <= c.rounds; i++) { L.push({ n:'TRAVAIL', k:'work', d:c.work, m:`Série ${i} / ${c.rounds}` }); if (i < c.rounds && c.rest > 0) L.push({ n:'RÉCUPÉRATION', k:'rest', d:c.rest, m:`Série ${i} / ${c.rounds}` }); }
+  return L;
+}
+const smTotal = L => L.reduce((t, s) => t + s.d, 0);
+function intervalNext(){
   const I = TS.interval;
-  if (I.phase === 'prep' || (I.phase === 'rest')) { I.round++; I.phase = 'work'; I.endAt = t + I.work; beepGo(); }
-  else if (I.phase === 'work') { if (I.round >= I.rounds) { I.phase = 'done'; I.run = false; beepEnd(); keepAwake(false); }
-    else if (I.rest > 0) { I.phase = 'rest'; I.endAt = t + I.rest; beep(523, 0.5); } else { I.round++; I.endAt = t + I.work; beepGo(); } }
-  I.last = null; I.left = I.endAt - t; if (UI.view === 'tool' && UI.tool === 'interval') rerender();
+  while (I.run && I.endAt <= nowS()) { I.i++;   // rattrape plusieurs temps si l'écran était en veille, sans décalage
+    if (I.i >= I.segs.length) { I.phase = 'done'; I.run = false; I.left = 0; beepEnd(); keepAwake(false); }
+    else { const s = I.segs[I.i]; I.phase = s.k; I.endAt += s.d; if (s.k === 'rest' || s.k === 'cool') beep(523, 0.5); else beepGo(); } }
+  I.last = null; if (I.run) I.left = I.endAt - nowS(); if (UI.view === 'tool' && UI.tool === 'interval' && !$('#modal-root').innerHTML) rerender();
+}
+const smBar = (L, i) => `<div class="sm-tl" aria-hidden="true">${L.map((s, j) => `<i class="k-${s.k}${i == null ? '' : j < i ? ' past' : j === i ? ' cur' : ' next'}" style="flex:${s.d} 1 0"></i>`).join('')}</div>`;
+const smStep = (k, label, val) => `<div class="iv-p"><span>${label}</span><button class="cbtn" data-iv="dec" data-k="${k}" aria-label="${label} : moins">−</button><b>${val}</b><button class="cbtn" data-iv="inc" data-k="${k}" aria-label="${label} : plus">+</button></div>`;
+function smForm(f, c){
+  if (f === 'fixe') return `<div class="iv-set">${smStep('work', '💪 Travail', c.work + 's')}${smStep('rest', '😮‍💨 Récupération', c.rest + 's')}${smStep('rounds', '🔁 Séries', c.rounds)}</div>
+    <div class="btn-row center-row">${SM_PRESETS.map(([n, w, r, k]) => `<button class="chip ${c.work === w && c.rest === r && c.rounds === k ? 'on' : ''}" data-iv="preset" data-w="${w}" data-r="${r}" data-k="${k}">${n}</button>`).join('')}</div>`;
+  if (f === 'blocs') return `<div class="sm-bl">${c.blocs.map(([n, k, d], i) => `<div class="sm-b"><span class="sm-pt k-${k}" title="${SM_K[k]}"></span><input type="text" maxlength="30" data-iv="bname" data-i="${i}" value="${esc(n)}" aria-label="Nom du bloc ${i + 1}">
+      <span class="stepper"><button class="cbtn" data-iv="bdec" data-i="${i}" aria-label="Bloc ${i + 1} : moins">−</button><b>${mmss(d)}</b><button class="cbtn" data-iv="binc" data-i="${i}" aria-label="Bloc ${i + 1} : plus">+</button></span>
+      <button class="btn small ghost" data-iv="bup" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Monter le bloc ${i + 1}">↑</button><button class="btn small ghost" data-iv="bdel" data-i="${i}" ${c.blocs.length > 1 ? '' : 'disabled'} aria-label="Retirer le bloc ${i + 1}">✕</button></div>`).join('')}</div>
+    <div class="btn-row center-row">${Object.entries(SM_K).map(([k, n]) => `<button class="btn small" data-iv="badd" data-k="${k}"><span class="sm-pt k-${k}"></span>+ ${n}</button>`).join('')}</div>`;
+  return `<div class="iv-set">${smStep('min', '⏳ Durée', c[f].min + ' min')}</div>
+    <label class="sm-ex"><b>${f === 'emom' ? 'Tâches (une par minute)' : 'Exercices du tour'}</b><textarea rows="${Math.max(3, c[f].ex.length + 1)}" data-iv="ex">${esc(c[f].ex.join('\n'))}</textarea></label>`;
 }
 function intervalView(){
-  const I = TS.interval, ph = { idle:['Prêt ?',''], prep:['Préparez-vous','prep'], work:['TRAVAIL','work'], rest:['RÉCUPÉRATION','rest'], done:['Terminé !','done'] }[I.phase];
-  const total = I.rounds * I.work + (I.rounds - 1) * I.rest;
-  return `<div class="tool-full iv ${ph[1]}"><div class="iv-phase">${ph[0]}</div>
-    <div class="big-time" id="iv-t">${I.run ? mmss(I.left) : I.phase === 'done' ? '✓' : mmss(I.work)}</div>
-    <div class="iv-round">${I.phase === 'idle' || I.phase === 'done' ? `${I.rounds} séries · durée totale ${mmss(total)}` : `Série ${Math.max(1, I.round)} / ${I.rounds}`}</div>
-    <div class="btn-row center-row">${I.run ? `<button class="btn red big" data-iv="pause">⏸ Pause</button>` : `<button class="btn green big" data-iv="go">▶ ${I.phase === 'idle' || I.phase === 'done' ? 'Départ' : 'Reprendre'}</button>`}<button class="btn big" data-iv="reset">↺</button></div>
-    ${I.run ? '' : `<div class="iv-set">${[['work','💪 Travail', 5, 's'],['rest','😮‍💨 Récupération', 5, 's'],['rounds','🔁 Séries', 1, '']].map(([k, l, st, u]) => `<div class="iv-p"><span>${l}</span><button class="cbtn" data-iv="dec" data-k="${k}" data-s="${st}">−</button><b>${I[k]}${u}</b><button class="cbtn" data-iv="inc" data-k="${k}" data-s="${st}">+</button></div>`).join('')}</div>
-      <div class="btn-row center-row">${[['Tabata', 20, 10, 8], ['30/30', 30, 30, 10], ['45/15', 45, 15, 8], ['Gainage 3×1 min', 60, 30, 3]].map(([n, w, r, k]) => `<button class="chip" data-iv="preset" data-w="${w}" data-r="${r}" data-k="${k}">${n}</button>`).join('')}</div>`}</div>`;
+  const I = TS.interval, c = smCfg(), going = I.phase !== 'idle', f = going ? I.f : smFmt(), L = going ? I.segs : smSegs(f, c), done = I.phase === 'done', s = going && !done ? L[I.i] : null, nx = s ? L[I.i + 1] : null;
+  const M = Object.values(I.marges || {}), nT = I.tours || 0;
+  const cls = s ? s.k : done ? 'done' : '';
+  const sub = done ? (f === 'amrap' ? `${nT} tour${nT > 1 ? 's' : ''}` : f === 'emom' && M.length ? `Repos gagné : ${Math.round(M.reduce((a, b) => a + b, 0) / M.length)} s en moyenne` : '')
+    : s ? [s.m, nx ? `➜ ${esc(nx.n)} ${mmss(nx.d)}` : ''].filter(Boolean).join(' · ') : `Durée totale ${mmss(smTotal(L))}`;
+  return `<div class="tool-full">
+    ${going ? '' : `<div class="btn-row spread"><div class="filters" style="margin:0">${Object.entries(SM_F).map(([k, F]) => `<button class="chip ${k === f ? 'on' : ''}" data-iv="fmt" data-k="${k}">${F.ico} ${F.n}</button>`).join('')}</div>${smEdit() ? icoBtn('ℹ️', 'Explications des formats', 'data-iv="info"') : ''}</div>`}
+    ${L.length > 1 ? smBar(going ? L.slice(1) : L, going ? (done ? L.length : I.i - 1) : null) : ''}
+    <div class="iv ${cls}"><div class="iv-phase">${done ? 'Terminé !' : s ? esc(s.n) : SM_F[f].ico + ' ' + SM_F[f].n}</div>
+      <div class="big-time" id="iv-t">${done ? '✓' : mmss(s ? I.left : smTotal(L))}</div><div class="iv-round">${sub}</div>
+      ${f === 'amrap' || (f === 'emom' && !s) ? (done ? '' : `<ul class="sm-list">${c[f].ex.map(e => `<li>${esc(e)}</li>`).join('')}</ul>`) : ''}
+      ${s && s.k === 'work' && f === 'amrap' ? `<div class="btn-row center-row"><button class="btn big keep-txt sm-tap" data-iv="tour">✓ Tour terminé · ${nT}</button>${nT ? `<button class="btn big" data-iv="untour" aria-label="Enlever un tour">↩</button>` : ''}</div>` : ''}
+      ${s && s.k === 'work' && f === 'emom' ? `<div class="btn-row center-row"><button class="btn big keep-txt sm-tap" data-iv="marge" ${I.marges[I.i] != null ? 'disabled' : ''}>${I.marges[I.i] != null ? `😮‍💨 Repos gagné : ${I.marges[I.i]} s` : '✓ J\'ai fini'}</button></div>` : ''}
+      <div class="btn-row center-row" style="margin-top:12px">${done ? '' : I.run ? `<button class="btn red big" data-iv="pause">⏸ Pause</button>` : `<button class="btn green big" data-iv="go">▶ ${s ? 'Reprendre' : 'Départ'}</button>`}${going ? `<button class="btn big" data-iv="reset" aria-label="Remettre à zéro">↺</button>` : ''}
+      ${done && f === 'amrap' && fieldById(TCFG('interval').field) ? `<button class="btn primary big" data-iv="report">💾 Reporter dans une fiche</button>` : ''}</div></div>
+    ${!going && smEdit() ? `<div class="card sm-form">${smForm(f, c)}</div>` : ''}</div>`;
 }
-function intervalBind(){ $$('[data-iv]').forEach(b => b.onclick = () => { const I = TS.interval, a = b.dataset.iv;
-  if (a === 'go') { if (I.phase === 'idle' || I.phase === 'done') { I.phase = 'prep'; I.round = 0; I.endAt = nowS() + 5; } else I.endAt = nowS() + I.left; I.run = true; I.last = null; beep(1, 0.01); keepAwake(true); }
-  if (a === 'pause') { I.run = false; I.left = I.endAt - nowS(); keepAwake(false); }
-  if (a === 'reset') { I.run = false; I.phase = 'idle'; I.round = 0; keepAwake(false); }
-  if (a === 'inc' || a === 'dec') { const k = b.dataset.k; I[k] = Math.max(k === 'rest' ? 0 : 1, I[k] + (a === 'inc' ? 1 : -1) * +b.dataset.s); }
-  if (a === 'preset') { I.work = +b.dataset.w; I.rest = +b.dataset.r; I.rounds = +b.dataset.k; }
-  rerender(); }); }
+/* explications : fenêtre de l'interface prof, un onglet par format */
+function smInfo(f){
+  const X = SM_INFO[f], m = modal(`<div class="btn-row spread"><h2 style="margin:0">ℹ️ Séances minutées</h2><button class="btn ghost" data-x>Fermer</button></div>
+    <div class="filters" style="margin:12px 0">${Object.entries(SM_F).map(([k, F]) => `<button class="chip ${k === f ? 'on' : ''}" data-if="${k}">${F.ico} ${F.n}</button>`).join('')}</div>
+    <div class="sm-info"><h3>${X.t}</h3><p>${X.p}</p><h4>À quoi ça sert</h4><p>${X.o}</p><h4>Comment le régler</h4><ul>${X.r.map(x => `<li>${x}</li>`).join('')}</ul><h4>Exemple</h4><p>${X.e}</p><h4>À surveiller</h4><p>${X.a}</p>
+    <p class="muted">Tes réglages partent sur les tablettes élèves avec le QR de la leçon.</p></div>`, { wide:true });
+  m.querySelector('[data-x]').onclick = closeModal; m.querySelectorAll('[data-if]').forEach(b => b.onclick = () => smInfo(b.dataset.if));
+}
+/* AMRAP : écrire le nombre de tours dans la fiche d'un élève (activite.js : interval:{ field:'id' }) */
+function smReport(){
+  const f = fieldById(TCFG('interval').field), n = curLesson(), v = TS.interval.tours, L = presentIn(isProf() ? null : ROOT.grp ?? null), T = L.length ? L : presentIn(null);
+  const m = modal(`<h2>💾 ${v} ➜ ${esc(f.label)}</h2><div class="filters">${T.map(s => `<button class="chip" data-sid="${s.id}">${esc(nameOf(s.id))}</button>`).join('')}</div><div class="btn-row"><button class="btn ghost" data-x>Fermer</button></div>`);
+  m.querySelector('[data-x]').onclick = closeModal;
+  m.querySelectorAll('[data-sid]').forEach(b => b.onclick = () => { if (b.disabled) return; const id = b.dataset.sid; let k = null;
+    if (f.per === 'try') { k = Array.from({ length:tries(n) }, (_, j) => j).find(j => rawVal(n, id, f, j) == null); if (k == null) k = tries(n) - 1; }
+    setVal(n, id, f, k, v); save(); b.disabled = true; b.classList.add('on'); toast(`✓ ${nameOf(id)}`); });
+}
+function intervalBind(){ $$('[data-iv]').forEach(b => { const I = TS.interval, a = b.dataset.iv, i = +b.dataset.i, f = smFmt();
+  if (a === 'ex') return b.onchange = () => smSet(c => { c[f].ex = smLines(b.value).slice(0, 12); });
+  if (a === 'bname') return b.onchange = () => smSet(c => { c.blocs[i][0] = b.value.trim() || SM_K[c.blocs[i][1]]; });
+  b.onclick = () => {
+    if (a === 'info') return smInfo(f);
+    if (a === 'report') return smReport();
+    if (a === 'fmt') { if (smEdit()) return smSet(c => { c.f = b.dataset.k; }); I.pick = b.dataset.k; I.pickKey = smKey(); }
+    if (a === 'go') { if (I.phase === 'idle') { smReset(); I.f = f; I.segs = [{ n:'Préparez-vous', k:'prep', d:5, m:'' }, ...smSegs(f, smCfg())]; I.phase = 'prep'; I.left = 5; }
+      I.endAt = nowS() + I.left; I.run = true; I.last = null; beep(1, 0.01); keepAwake(true); }
+    if (a === 'pause') { I.left = Math.max(0, I.endAt - nowS()); I.run = false; keepAwake(false); }
+    if (a === 'reset') smReset();
+    if (a === 'tour') { I.tours++; beepShort(); if (navigator.vibrate) navigator.vibrate(60); }
+    if (a === 'untour') I.tours = Math.max(0, I.tours - 1);
+    if (a === 'marge') I.marges[I.i] = Math.max(0, Math.floor(I.left));
+    if (a === 'preset') return smSet(c => { c.work = +b.dataset.w; c.rest = +b.dataset.r; c.rounds = +b.dataset.k; });
+    if (a === 'inc' || a === 'dec') { const k = b.dataset.k, g = a === 'inc' ? 1 : -1; return smSet(c => { if (k === 'min') c[f].min = Math.max(1, Math.min(60, c[f].min + g)); else c[k] = Math.max(k === 'rest' ? 0 : k === 'work' ? 5 : 1, c[k] + g * (k === 'rounds' ? 1 : 5)); }); }
+    if (a === 'binc' || a === 'bdec') return smSet(c => { c.blocs[i][2] = Math.max(15, Math.min(3600, c.blocs[i][2] + (a === 'binc' ? 15 : -15))); });
+    if (a === 'bup') return smSet(c => { [c.blocs[i - 1], c.blocs[i]] = [c.blocs[i], c.blocs[i - 1]]; });
+    if (a === 'bdel') return smSet(c => { c.blocs.splice(i, 1); });
+    if (a === 'badd') return smSet(c => { if (c.blocs.length < 20) c.blocs.push([SM_K[b.dataset.k], b.dataset.k, b.dataset.k === 'work' ? 180 : 60]); });
+    rerender(); }; }); }
 function intervalTick(){ if (TS.interval.run) setTxt('iv-t', mmss(TS.interval.left)); }
 
 /* ---------- Rotation d'ateliers ---------- */
@@ -289,7 +392,7 @@ function miroirBind(){ $$('[data-mi]').forEach(b => b.onclick = async () => { co
 const TOOL_DEFS = {
   timer:{ n:'Minuteur', ico:'⏳', view:timerView, bind:timerBind, tick:timerTick },
   chrono:{ n:'Chronomètre', ico:'⏱️', view:chronoView, bind:chronoBind, tick:chronoTick },
-  interval:{ n:'Intervalles', ico:'🔁', view:intervalView, bind:intervalBind, tick:intervalTick },
+  interval:{ n:'Séances minutées', ico:'🔁', view:intervalView, bind:intervalBind, tick:intervalTick },
   rotation:{ n:'Rotation d\'ateliers', ico:'🔄', view:rotationView, bind:rotationBind, tick:rotationTick },
   tirage:{ n:'Tirage au sort', ico:'🎲', view:tirageView, bind:tirageBind },
   equipes:{ n:'Équipes', ico:'👥', view:equipesView, bind:equipesBind },

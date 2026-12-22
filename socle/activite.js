@@ -13,7 +13,7 @@ window.APP_CONFIG = {
   author: 'Quentin Delisle et Gwilherm Rocher',   // signature en bas à droite
   color: '#204DB9',                  // bleu du site EPS académique (barre du haut, boutons)
   accent: '#2C9468',                 // vert du site EPS académique (repères)
-  version: '1.4.0',                  // à augmenter à chaque mise en ligne (sw.js : CACHE)
+  version: '1.5.0',                  // à augmenter à chaque mise en ligne (sw.js : CACHE)
   url: '',                           // adresse en ligne si on la connaît déjà ; sinon l'enseignant la saisit une fois
                                      // (Espace enseignant → QR d'accès) et un QR est créé pour les tablettes élèves
 
@@ -32,7 +32,8 @@ window.APP_CONFIG = {
      better : 'high' (plus grand = mieux) ou 'low' (temps…)  ·  target : cible par élève
      Dans une formule, {id} désigne une autre saisie : '{spr} + {lan}', 'ARRONDI(500 / {tps} * 3,6 ; 1)'  */
   fields: [
-    { id:'spr', label:'Sprint 5 s (plot atteint)', type:'dial', per:'try', min:0, max:11, step:1, agg:'best', better:'high', target:true },
+    { id:'spr', label:'Sprint 5 s (plot atteint)', type:'dial', per:'try', min:0, max:11, step:1, agg:'best', better:'high', target:true,
+      prevu:true },   // prévu et réalisé : l'élève annonce son plot avant de courir, l'appli compare après (très utile en demi-fond)
     { id:'lan', label:'Lancer long (plot atteint)', type:'dial', per:'try', min:0, max:8, step:1, agg:'best', better:'high', target:true },
     { id:'tot', label:'Total des points', type:'calc', per:'try', formula:'{spr} + {lan}', agg:'best', dec:0 },
     { id:'vit', label:'Vitesse atteinte au sprint', type:'calc', per:'try', formula:'SI({spr} > 0 ; {vplot1} + {spr} - 1 ; 0)', unit:'km/h', agg:'best', dec:0 },
@@ -55,6 +56,10 @@ window.APP_CONFIG = {
 
   /* ---------- Évaluation de l'observateur par le pratiquant (fin de fiche ; partenaire habituel proposé ⭐) ---------- */
   evalObs: { label:'Mon observateur m\'a aidé à progresser' },
+
+  /* ---------- Prévu et réalisé (saisies avec prevu:true) ----------
+     sur la saisie : prevuTol = écart accepté · prevuTxt:{ egal:'…', plus:'…', moins:'…' } = phrases montrées à l'élève (réalisé > prévu : plus) */
+  projet: { titre:'Mon projet', causes:['Bon départ', 'Parti trop tard', 'J\'ai ralenti à la fin', 'Fatigué aujourd\'hui'] },
 
   /* ---------- Vidéo différée (facultatif) : bouton « 🎥 Filmer le passage » sur la fiche de saisie ----------
      la tablette filme le passage, le rejoue après « delai » secondes avec les critères observés incrustés et cochables ;
@@ -126,7 +131,9 @@ window.APP_CONFIG = {
     tirage:{ on:true, el:false },
     equipes:{ on:false },
     rotation:{ on:false, ateliers:'Sprint\nLancer', duree:8, trans:30 },
-    interval:{ on:false, work:30, rest:15, rounds:8 },
+    /* séances minutées (Tabata, EMOM, AMRAP, blocs) : valeurs de départ, l'enseignant les change dans l'outil et elles partent avec le QR
+       autres clés : emom:{ min, ex:['…'] } · amrap:{ min, ex:['…'] } · blocs:[['nom', 'chauf|work|rest|cool', secondes]…] · field:'id' = saisie qui reçoit les tours d'AMRAP */
+    interval:{ on:true, el:true, format:'fixe', work:30, rest:15, rounds:8 },
     chrono:{ on:false }, score:{ on:false }, tours:{ on:false, field:'' },
     miroir:{ on:true, el:true, delai:5 },   // miroir différé : l'écran montre l'image d'il y a N secondes (geste, placement)
   },

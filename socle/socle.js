@@ -23,6 +23,8 @@ function normConfig(c){
     opts: (f.opts || []).map((o, k) => ({ l: o.l || ('Choix ' + (k + 1)), v: o.v != null && o.v !== '' ? +o.v : k + 1, c: o.c || '#0062C4' })),
     labels: f.labels || [], criteres: (f.criteres || []).filter(Boolean), formula: f.formula || '', dec: f.dec != null ? +f.dec : 1, help: f.help || '', show: f.show !== false,
     double: !!f.double && ['choice','scale','dial','counter','number'].includes(f.type), ressource: f.ressource && f.ressource.u ? { l: f.ressource.l || 'Ressource', u: f.ressource.u } : null, conseils: f.conseils || [],
+    /* v1.9 · prévu et réalisé : valeur annoncée avant l'effort ; prevuTol = écart accepté, prevuTxt = { egal, plus, moins } */
+    prevu: !!f.prevu && ['choice','scale','dial','counter','number','chrono'].includes(f.type), prevuTol: f.prevuTol != null ? +f.prevuTol : null, prevuTxt: f.prevuTxt || {},
     /* v1.7 · pilier (type criteres) : forme de saisie choisie par l'enseignant + textes reformulables */
     forme: ['criteres','echelle','niveaux'].includes(f.forme) ? f.forme : 'criteres', ou: f.ou || '',
     niveaux: (f.niveaux && f.niveaux.length ? f.niveaux : ['Insuffisant', 'Fragile', 'Satisfaisant', 'Très bon']).slice(0, 6) }));
@@ -38,6 +40,7 @@ function normConfig(c){
   /* v1.6 : fiches d'exercices imprimables en PDF (aucun en-tête ni pied de page) */
   c.fiches = (c.fiches || []).filter(f => f && f.id && f.titre).map(f => ({ icone:'📖', materiel:[], deroulement:[], consignes:[], securite:[], reussite:[], roles:[], champs:[], ...f,
     variantes:{ moins:[], plus:[], ...(f.variantes || {}) } }));
+  c.projet = { titre: (c.projet || {}).titre || 'Mon projet', causes: (c.projet || {}).causes || ['Parti trop vite', 'Allure régulière', 'Bien récupéré', 'Fatigué aujourd\'hui', 'Mal échauffé'] };   // v1.9 · prévu et réalisé
   c.video = c.video ? { delai: +c.video.delai || 5, ralenti: +c.video.ralenti || 0.5 } : null;   // vidéo différée d'un passage
   c.ressources = (c.ressources || []).filter(r => r && r.u).map(r => ({ l: r.l || r.u, u: r.u }));   // liens montrés aux élèves
   c.evalObs = c.evalObs ? { label: c.evalObs.label || 'Mon observateur m\'a aidé', opts: (c.evalObs.opts || [{ l:'Pas aidé', v:1, c:'#D0161B' }, { l:'Un peu', v:2, c:'#F07000' }, { l:'Bien', v:3, c:'#86DC96' }, { l:'Très bien', v:4, c:'#0B4F1C' }]) } : null;
@@ -61,7 +64,10 @@ const FIELDS = CFG.fields;
 const SEANCE = CFG.mode === 'seance';
 const TOOLS_ON = CFG.tools;
 const INPUTS = FIELDS.filter(f => f.type !== 'calc');
-const fieldById = id => FIELDS.find(f => f.id === id) || null;
+const fieldById = id => { if (id && id[0] === '~') return pjField(id.slice(1)); return FIELDS.find(f => f.id === id) || null; };
+/* v1.9 · « ~id » = la valeur PRÉVUE de la saisie id : même contrôle, une seule valeur pour la leçon (un temps se règle à la seconde) */
+function pjField(id){ const f = FIELDS.find(x => x.id === id); if (!f) return null;
+  return { ...f, id:'~' + id, per:'lesson', target:false, label:f.label + ' (prévu)', ...(f.type === 'chrono' ? { type:'counter', chr:true, min:60, max:0, step:1 } : {}) }; }
 
 /* ---------------------------------------------------------------------
    Outils
@@ -452,7 +458,7 @@ function ctlHTML(f, v, k, t){
       /* trop de crans : compteur */
     case 'counter':
       return `<div class="counter" ${a}>${lbl ? `<span class="c-lbl">${lbl}</span>` : ''}<button class="cbtn" data-act="dec" ${a}>−</button>
-        <button class="c-val ${v == null ? 'empty' : ''}" data-act="type" ${a} ${t != null && v != null ? gapCell(f, v, t) : ''}>${v == null ? '–' : fmtN(v, 2)}</button><button class="cbtn" data-act="inc" ${a}>+</button></div>`;
+        <button class="c-val ${v == null ? 'empty' : ''}" data-act="type" ${a} ${t != null && v != null ? gapCell(f, v, t) : ''}>${v == null ? '–' : f.chr ? fmtChrono(v) : fmtN(v, 2)}</button><button class="cbtn" data-act="inc" ${a}>+</button></div>`;
     case 'scale': {
       let s = `<div class="scale-row">${lbl ? `<span class="c-lbl">${lbl}</span>` : ''}<div class="scale">`;
       for (let x = f.min; x <= f.max; x += f.step) { x = r10(x, 3); const on = v === x, c = scaleCol(f, x), tl = f.labels[Math.round((x - f.min) / f.step)];
@@ -874,24 +880,25 @@ function viewEntry(){
     <div class="muted">${a ? `<span class="tag ${ATT[a].cls}">${ATT[a].n}</span> ` : ''}${ro && on('roles') ? `<span class="tag role">${esc(ro.n)}</span> ${esc(ro.d || '')}` : ''}${S.rt === n ? ' <span class="tag rt">🔁 Rattrapage</span>' : ''}</div></div>
     <span id="saved-flag" class="saved"></span></div>`;
   if (FRS.length && !SEANCE) h += frStrip(sid);
-  h += vidCard(n, sid);
+  h += vidCard(n, sid) + pjCard(n, sid);
   FIELDS.forEach(f => {
     if ((!f.show && !isProf()) || !shownF(f)) return;
     const t = tgtOf(sid, f), pv = prev ? lessonVal(prev, sid, f) : null, Lv = C.L[f.id];
     h += `<div class="card field-card"><div class="fc-head"><h3>${esc(f.label)}${f.unit && f.type !== 'chrono' ? ` <small>(${esc(f.unit)})</small>` : ''}</h3>
-      <div class="fc-info">${t != null ? `<span class="pill tgt">🎯 Cible : ${fmtF(f, t)}</span>` : ''}${pv != null ? `<span class="pill">Leçon ${prev} : ${fmtF(f, pv)}</span>` : ''}
+      <div class="fc-info">${t != null ? `<span class="pill tgt">🎯 Cible : ${fmtF(f, t)}</span>` : ''}${pjShown(f) && pjOk(n, sid) && pjVal(n, sid, f.id) != null ? `<span class="pill pj">🔮 Prévu : ${fmtF(f, pjVal(n, sid, f.id))}</span>` : ''}${pv != null ? `<span class="pill">Leçon ${prev} : ${fmtF(f, pv)}</span>` : ''}
       ${f.per === 'try' && k > 1 && Lv != null ? `<span class="pill strong" ${f.target ? gapCell(f, Lv, t) : ''}>${AGG_N[f.agg] || ''} : ${fmtF(f, Lv)}</span>` : ''}</div></div>
       ${f.type === 'criteres' && f.ou ? `<div class="pil-ou">📍 ${esc(f.ou)}</div>` : ''}${f.ressource ? `<div class="res-row">${resLink(f.ressource)}</div>` : ''}${miniChart(f, sid)}`;
     if (f.type === 'calc') {
       h += `<div class="calc-row">${f.per === 'try' ? C.t.map((o, j) => `<div class="calc-cell" ${f.target ? gapCell(f, o[f.id], t) : ''}><small>T${j+1}</small><b>${fmtF(f, o[f.id])}</b></div>`).join('') :
         `<div class="calc-cell big" ${f.target ? gapCell(f, Lv, t) : ''}><b>${fmtF(f, Lv)}</b></div>`}</div>`;
+    } else if (pjLocked(n, sid, f)) { h += '<div class="pj-lock">🔒 Valide d\'abord ton projet</div>';
     } else if (f.per === 'try') {
       h += `<div class="ctl-grid ${f.type === 'dial' ? 'dials' : ''}">${Array.from({ length:k }, (_, j) => ctlHTML(f, rawVal(n, sid, f, j), j, t)).join('')}</div>`;
     } else h += `<div class="ctl-grid one ${f.type === 'dial' ? 'dials' : ''}">${ctlHTML(f, rawVal(n, sid, f), null, t)}</div>`;
     if (f.double && isProf() && UI.profUnlocked) h += pevRow(n, sid, f);
     h += '</div>';
   });
-  h += obsCard(n, sid);
+  h += pjCompare(n, sid) + obsCard(n, sid);
   if (isProf() && UI.profUnlocked) h += `<div class="card"><h3>📝</h3>
     <textarea id="prof-note" rows="2" style="width:100%" placeholder="Comportement, progrès, conseil, blessure…">${esc(noteOf(n, sid))}</textarea>
     <div class="btn-row">${['Très bon investissement','Progrès nets','Manque d\'engagement','Bavardages','Bon rôle d\'observateur','À encourager'].map(t => `<button class="chip small-chip" data-action="quickNote" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
@@ -903,18 +910,19 @@ function viewEntry(){
 function flagSaved(){ const f = $('#saved-flag'); if (f) { f.textContent = '✓ Enregistré'; clearTimeout(f._h); f._h = setTimeout(() => f.textContent = '', 1500); } }
 function bindEntry(){
   const n = curLesson(), sid = UI.sid;
-  const put = (d, v) => { const f = fieldById(d.f), k = d.k === '' ? null : +d.k; setVal(n, sid, f, k, v); flagSaved(); };
+  const put = (d, v) => { if (d.f[0] === '~') { pjSet(n, sid, d.f.slice(1), v); return flagSaved(); } const f = fieldById(d.f), k = d.k === '' ? null : +d.k; setVal(n, sid, f, k, v); flagSaved(); };
+  $$('[data-pj]').forEach(b => b.onclick = () => pjAct(n, sid, b.dataset));
   bindDials((d, v) => { put(d, v); rerender(); });
   const pn = $('#prof-note'); if (pn) pn.onchange = () => { (S.notes[n] = S.notes[n] || {})[sid] = pn.value.trim(); save(); flagSaved(); };
   $$('[data-act]').forEach(el => {
-    const d = el.dataset, f = fieldById(d.f), k = d.k === '' ? null : +d.k, cur = () => rawVal(n, sid, f, k);
+    const d = el.dataset, f = fieldById(d.f), k = d.k === '' ? null : +d.k, cur = () => d.f[0] === '~' ? pjVal(n, sid, d.f.slice(1)) : rawVal(n, sid, f, k);
     if (d.act === 'num') { el.onchange = () => { const v = parseFloat(String(el.value).replace(',', '.')); put(d, isFinite(v) ? v : null); rerender(); }; return; }
     el.onclick = async () => {
       if (d.act === 'pil') { const v = +d.v; put(d, cur() === v ? null : v); rerender(); return; }
       if (d.act === 'crit') { const arr = [...(cur() || [])]; while (arr.length < f.criteres.length) arr.push(null); const x = +d.x, i = +d.i; arr[i] = arr[i] === x ? null : x; put(d, arr); rerender(); return; }
       if (d.act === 'set') { const v = +d.v; put(d, cur() === v ? null : v); rerender(); }
       else if (d.act === 'inc' || d.act === 'dec') { const c = cur(); let v = c == null ? (d.act === 'inc' ? f.min : f.min) : c + (d.act === 'inc' ? f.step : -f.step);
-        if (f.max > f.min) v = Math.max(f.min, Math.min(f.max, v)); put(d, r10(v, 3)); rerender(); }
+        if (f.max > f.min) v = Math.max(f.min, Math.min(f.max, v)); else if (f.chr) v = Math.max(0, v); put(d, r10(v, 3)); rerender(); }
       else if (d.act === 'type') { if (CHRONO.key) return; const v = await numberBox(f.label + (k != null ? ` · T${k+1}` : ''), cur(), { step:f.type === 'chrono' ? 0.01 : f.step, unit:f.unit });
         if (v !== undefined) { put(d, v == null ? null : r10(v, 3)); rerender(); } }
       else if (d.act === 'chrono') {
@@ -935,7 +943,7 @@ const PTABS = {
   hub:{ n:SEANCE ? 'Ma séance' : 'Ma leçon', ico:'🧰' }, lecon:{ n:'Structure de la ' + LECON, ico:'🏗️' }, appel:{ n:'Appel', ico:'✅' }, ...(CFG.roles.length ? { roles:{ n:'Rôles', ico:'🎭' } } : {}),
   qr:{ n:'Envoyer la ' + LECON, ico:'📲' }, saisie:{ n:'Saisie manuelle', ico:'✍️' }, ...(Object.keys(TOOLS_ON).length ? { outils:{ n:'Outils', ico:'⏱' } } : {}),
   recup:{ n:'Récupérer', ico:'📥' }, fin:{ n:'Bilan de la ' + LECON, ico:'🏁' },
-  resultats:{ n:'Résultats', ico:'📊' }, bilanL:{ n:'Bilan ' + (SEANCE ? 'de la séance' : 'par leçon'), ico:'🔎' }, classement:{ n:'Classement', ico:'🏆' },
+  resultats:{ n:'Résultats', ico:'📊' }, bilanL:{ n:'Bilan ' + (SEANCE ? 'de la séance' : 'par leçon'), ico:'🔎' }, ...(FIELDS.some(f => f.prevu) ? { projet:{ n:'Prévu et réalisé', ico:'🔮' } } : {}), classement:{ n:'Classement', ico:'🏆' },
   ...(CFG.filsRouges.some(fr => fr.actif) ? { filrouge:{ n:'Fils rouges', ico:'🧶' } } : {}),
   ...(CFG.grade.on && CFG.grade.items.length ? { notes:{ n:'Notes', ico:'📝' } } : {}), export:{ n:'Export & sauvegarde', ico:'💾' } };
 /* v1.6 (Musculation 1.11 · Demi-fond 3.0) : bloc d'administration du cycle · bloc de gestion de la leçon · suivi.
@@ -943,8 +951,8 @@ const PTABS = {
 const PSECT = {
   prep:   { ico:'🛠', t:SEANCE ? 'Préparer la séance' : 'Préparer le cycle', tabs:['classe','groupes','lecons','piliers','cibles','fiches','demo'] },
   jour:   { ico:'🧰', t:SEANCE ? 'Ma séance' : 'Ma leçon', tabs:['hub','lecon','appel','roles','qr','saisie','recup','fin'] },
-  bilans: { ico:'📊', t:'Suivi et bilans', tabs:['resultats','bilanL','classement','filrouge','notes','export'] } };
-const tabOK = k => !!PTABS[k] && (k !== 'filrouge' || FRS.length) && (k !== 'cibles' || on('cibles')) && (k !== 'roles' || on('roles'));
+  bilans: { ico:'📊', t:'Suivi et bilans', tabs:['resultats','bilanL','projet','classement','filrouge','notes','export'] } };
+const tabOK = k => !!PTABS[k] && (k !== 'filrouge' || FRS.length) && (k !== 'cibles' || on('cibles')) && (k !== 'roles' || on('roles')) && (k !== 'projet' || on('projet'));
 const tabName = k => k === 'filrouge' ? frTabName() : PTABS[k].n;
 function sectOf(tab){ return Object.keys(PSECT).find(k => PSECT[k].tabs.includes(tab)) || (tab === 'frDetail' ? 'bilans' : null); }
 /* état d'une leçon : 📝 à préparer · ▶️ en cours (appel, QR ou saisies) · ✅ terminée (repère ; rien n'est figé) */
@@ -964,7 +972,7 @@ const bigSect = sec => bigBtn(PSECT[sec].ico, PSECT[sec].t, `data-action="tab" d
 function viewProf(){
   const t = UI.profTab, sec = sectOf(t);
   if (t === 'menu' || !sec) { UI.profTab = 'menu'; return profMenu(); }
-  const fn = { hub:profHub, lecon:profLecon, fin:profFin, groupes:profGroupes, bilanL:profBilanL, filrouge:profFilRouge, frDetail:() => frDetailView(UI.sid), classe:profClasse, lecons:profLecons, appel:profAppel, cibles:profCibles, roles:profRoles, qr:profQR, recup:profRecup, resultats:profResultats, classement:profClassement, notes:profNotes, export:profExport, fiches:profFiches, demo:profDemo, piliers:profPiliers }[t];
+  const fn = { hub:profHub, lecon:profLecon, fin:profFin, groupes:profGroupes, bilanL:profBilanL, projet:profProjet, filrouge:profFilRouge, frDetail:() => frDetailView(UI.sid), classe:profClasse, lecons:profLecons, appel:profAppel, cibles:profCibles, roles:profRoles, qr:profQR, recup:profRecup, resultats:profResultats, classement:profClassement, notes:profNotes, export:profExport, fiches:profFiches, demo:profDemo, piliers:profPiliers }[t];
   return sectHeader(sec) + (fn ? fn() : '');
 }
 function profMenu(){
@@ -1098,7 +1106,7 @@ function profResultats(){
     ${sortedStudents().map(s => { const a = attOf(n, s.id), C = res(n, s.id) ? calcAll(n, s.id) : null, ro = roleOf(n, s.id);
       return `<tr><td class="nm"><button class="lnk" data-action="stuDetail" data-sid="${s.id}">${band(s.id)}${esc(nameOf(s.id))}</button></td>${CFG.roles.length ? `<td>${ro ? esc(ro.n) : ''}</td>` : ''}
         ${isOff(a) ? `<td colspan="${shown.length}" class="muted">${ATT[a].n}</td>` : shown.map(f => { const v = C ? C.L[f.id] : null, t = f.target ? targetOf(s.id, f) : null;
-          return `<td ${f.target ? gapCell(f, v, t) : ''} data-pev="1" title="${C && f.per === 'try' ? C.t.map((o, j) => `T${j+1} : ${fmtF(f, o[f.id])}`).join(' · ') : ''}>${fmtF(f, v)}${f.double ? pevCell(n, s.id, f) : ''}</td>`; }).join('')}${CFG.evalObs && on('obs') ? `<td>${obsTxt(obsScore(n, s.id))}</td>` : ''}</tr>`; }).join('')}
+          return `<td ${f.target ? gapCell(f, v, t) : ''} data-pev="1" title="${C && f.per === 'try' ? C.t.map((o, j) => `T${j+1} : ${fmtF(f, o[f.id])}`).join(' · ') : ''}>${fmtF(f, v)}${f.double ? pevCell(n, s.id, f) : ''}${pjShown(f) && pjVal(n, s.id, f.id) != null ? `<br><small class="muted">🔮 ${fmtF(f, pjVal(n, s.id, f.id))}</small>` : ''}</td>`; }).join('')}${CFG.evalObs && on('obs') ? `<td>${obsTxt(obsScore(n, s.id))}</td>` : ''}</tr>`; }).join('')}
     </tbody></table></div>${TFIELDS.length ? gapLegend() : ''}`}`;
 }
 const gapLegend = () => `<div class="legend">${GAP7.map(g => `<span class="lg" style="background:${g.c};color:${g.f}">${g.n}</span>`).join('')}</div>`;
@@ -1539,7 +1547,7 @@ function paramsCard(){
 const HIDEABLE = () => [
   CRIT_F.length && ['piliers', '👀 Piliers et critères observés'], TFIELDS.length && ['cibles', '🎯 Cibles des élèves'], CFG.roles.length && ['roles', '🎭 Rôles'],
   Object.keys(TOOLS_ON).length && ['outils', '🧰 Outils sur les tablettes élèves'], !SEANCE && ['graphes', '📊 Graphiques de progression des élèves'],
-  CFG.evalObs && ['obs', '👀 Évaluation de l\'observateur par le pratiquant'], CFG.video && ['video', '🎥 Vidéo différée des passages'] ].filter(Boolean);
+  CFG.evalObs && ['obs', '👀 Évaluation de l\'observateur par le pratiquant'], FIELDS.some(f => f.prevu) && ['projet', '🔮 Prévu et réalisé'], CFG.video && ['video', '🎥 Vidéo différée des passages'] ].filter(Boolean);
 function displayCard(){
   const L = HIDEABLE(); if (!L.length) return '';
   return `<div class="card"><h3>👁 Fonctions affichées</h3>
@@ -1565,6 +1573,7 @@ function makeDemoClass(){
   for (let l = 1; l <= nL; l++) { const L = lesson(l); S.results[l] = {};
     S.students.forEach((s, i) => { if (i % 9 === 4 && l === nL) { L.att[s.id] = 1; return; }
       const v = {}; INPUTS.forEach(f => { v[f.id] = f.per === 'try' ? Array.from({ length:tries(l) }, () => val(f, s, l)) : val(f, s, l); });
+      const pj = FIELDS.filter(f => f.prevu); if (pj.length) { v._pj = { ok:1 }; pj.forEach(f => v._pj[f.id] = val(f, s, l)); }
       if (CFG.evalObs) { const m = S.students.filter(x => x.grp === s.grp && x.id !== s.id); const by = m[(i + l) % m.length]; if (by) v._obs = { by: by.id, lv: 1 + Math.floor(Math.random() * 4) }; }
       S.results[l][s.id] = { v, ts: now(), d:'demo' }; }); }
   TFIELDS.forEach(f => S.students.forEach(s => { const x = lessonVal(1, s.id, f); if (x != null) (S.targets[s.id] = S.targets[s.id] || {})[f.id] = x; }));
@@ -1907,10 +1916,10 @@ function exportExcel(){
   for (let l = 1; l <= nL; l++) {
     if (!S.results[l] && !Object.keys(lesson(l).att).length && !S.notes[l]) continue;
     const k = tries(l), h = ['Nom', 'Prénom', 'Groupe', 'Présence']; if (CFG.roles.length) h.push('Rôle');
-    FIELDS.forEach(f => { if (f.per === 'try') for (let j = 1; j <= k; j++) h.push(`${f.label} essai ${j}`); h.push(f.per === 'try' ? `${f.label} (${AGG_N[f.agg]})` : f.label); if (f.double) h.push(`${f.label} (enseignant)`); }); if (CFG.evalObs) h.push('Note reçue comme observateur /4'); h.push('Remarque');
+    FIELDS.forEach(f => { if (f.per === 'try') for (let j = 1; j <= k; j++) h.push(`${f.label} essai ${j}`); h.push(f.per === 'try' ? `${f.label} (${AGG_N[f.agg]})` : f.label); if (f.double) h.push(`${f.label} (enseignant)`); if (f.prevu) h.push(`${f.label} (prévu)`); }); if (CFG.evalObs) h.push('Note reçue comme observateur /4'); h.push('Remarque');
     const data = [h, ...list.map(s => { const a = attOf(l, s.id), C = res(l, s.id) ? calcAll(l, s.id) : null, ro = roleOf(l, s.id);
       const r = [s.nom || s.disp || '', s.prenom || '', groupColor(s.grp || 0).n, a ? ATT[a].n : 'Présent']; if (CFG.roles.length) r.push(ro ? ro.n : '');
-      FIELDS.forEach(f => { if (f.per === 'try') for (let j = 0; j < k; j++) r.push(C ? cell(C.t[j][f.id]) : ''); r.push(C ? cell(C.L[f.id]) : ''); if (f.double) r.push(cell(pevVal(l, s.id, f))); }); if (CFG.evalObs) { const o = obsScore(l, s.id); r.push(o ? r10(o.m, 2) : ''); } r.push(noteOf(l, s.id)); return r; })];
+      FIELDS.forEach(f => { if (f.per === 'try') for (let j = 0; j < k; j++) r.push(C ? cell(C.t[j][f.id]) : ''); r.push(C ? cell(C.L[f.id]) : ''); if (f.double) r.push(cell(pevVal(l, s.id, f))); if (f.prevu) r.push(cell(pjVal(l, s.id, f.id))); }); if (CFG.evalObs) { const o = obsScore(l, s.id); r.push(o ? r10(o.m, 2) : ''); } r.push(noteOf(l, s.id)); return r; })];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), SEANCE ? 'Séance' : 'Leçon ' + l);
   }
   if (CFG.grade.on && gradeItems().length) {
@@ -1927,6 +1936,69 @@ function exportExcel(){
   XLSX.writeFile(wb, `${CFG.short} - ${className()}.xlsx`.replace(/[\\/:*?"<>|]/g, '-'));
 }
 async function downloadBackup(){ ROOT.lastBackup = now(); save(); await downloadJSON(await encodeBackup({ ...ROOT, app:CFG.id }), `${CFG.short}-sauvegarde-${new Date().toISOString().slice(0,10)}.neps`); rerender(); }
+
+/* =====================================================================
+   v1.9 · PRÉVU ET RÉALISÉ (saisies prevu:true, ex. demi-fond : allure, temps, ressenti)
+   Avant : l'élève annonce ses valeurs et valide son projet. Après : il saisit, l'appli compare, il dit pourquoi.
+   Rangé dans la fiche : _pj = { saisie: valeur prévue, ok:1 }, _pjc = numéro de la raison → repartent au QR comme le reste.
+   ===================================================================== */
+const pjShown = f => !!f.prevu && f.show && on('projet') && shownF(f);
+const pjFields = () => FIELDS.filter(pjShown);
+const pjOf = (n, sid) => res(n, sid)?.v?._pj || {};
+const pjVal = (n, sid, id) => pjOf(n, sid)[id] ?? null;
+const pjOk = (n, sid) => !!pjOf(n, sid).ok;
+/* la saisie attend le projet, sauf pour l'enseignant et si un résultat est déjà là */
+const pjLocked = (n, sid, f) => pjShown(f) && !(isProf() && UI.profUnlocked) && !pjOk(n, sid) && lessonVal(n, sid, f) == null;
+function pjSet(n, sid, id, v){ setRes(n, sid, r => { r.v._pj = { ...(r.v._pj || {}), [id]:v }; touch(r, '_pj'); }); }
+function pjAct(n, sid, d){
+  if (d.pj === 'ok') { if (pjFields().some(f => pjVal(n, sid, f.id) == null)) return toast('Complète ton projet'); pjSet(n, sid, 'ok', 1); }
+  if (d.pj === 'edit') pjSet(n, sid, 'ok', 0);
+  if (d.pj === 'why') setRes(n, sid, r => { r.v._pjc = r.v._pjc === +d.i ? null : +d.i; touch(r, '_pjc'); });
+  rerender();
+}
+const pjTol = (f, p) => f.prevuTol != null ? f.prevuTol : f.type === 'chrono' ? Math.max(1, Math.abs(p) * 0.02) : f.step;
+/* écart réalisé − prévu : q = 0 (dans l'écart accepté), 1 (jusqu'à 3 fois cet écart), 2 (au-delà) */
+function pjGap(n, sid, f){ const p = pjVal(n, sid, f.id), v = lessonVal(n, sid, f); if (p == null || v == null || !pjOk(n, sid)) return null;
+  const d = r10(v - p, 2), t = pjTol(f, p), a = Math.abs(d); return { p, v, d, q: a <= t + 1e-9 ? 0 : a < t * 3 - 1e-9 ? 1 : 2 }; }
+const pjDiff = (f, d) => d === 0 ? '=' : (d > 0 ? '+' : '−') + (f.type === 'chrono' ? fmtChrono(Math.abs(d)) : fmtN(Math.abs(d), 2));
+function pjCard(n, sid){
+  const L = pjFields(); if (!L.length) return '';
+  const ok = pjOk(n, sid);
+  return `<div class="card strong pj-card"><div class="fc-head"><h3>🔮 ${esc(CFG.projet.titre)}</h3>${ok ? `<button class="btn small ghost keep-txt" data-pj="edit">✎ Modifier</button>` : ''}</div>
+    ${ok ? `<div class="btn-row">${L.map(f => `<span class="pill pj">${esc(f.label)} : ${fmtF(f, pjVal(n, sid, f.id))}</span>`).join('')}</div>`
+      : L.map(f => { const x = fieldById('~' + f.id); return `<div class="pj-f"><b>${esc(f.label)}${f.unit && f.type !== 'chrono' ? ` <small>(${esc(f.unit)})</small>` : ''}</b><div class="ctl-grid one ${x.type === 'dial' ? 'dials' : ''}">${ctlHTML(x, pjVal(n, sid, f.id), null, null)}</div></div>`; }).join('')
+        + '<div class="btn-row center-row"><button class="btn primary keep-txt" data-pj="ok">🔒 Je valide mon projet</button></div>'}</div>`;
+}
+function pjCompare(n, sid){
+  const L = pjFields().map(f => [f, pjGap(n, sid, f)]).filter(x => x[1]); if (!L.length) return '';
+  const why = res(n, sid)?.v?._pjc;
+  return `<div class="card strong"><h3>⚖️ Je compare</h3>${L.map(([f, g]) => {
+      const lo = fieldRange(f) && f.type !== 'choice' ? f.min : 0, hi = fieldRange(f) && f.type !== 'choice' ? f.max : Math.max(g.p, g.v) * 1.1 || 1, w = v => Math.max(2, Math.min(100, (v - lo) / ((hi - lo) || 1) * 100));
+      const T = f.prevuTxt, txt = g.q === 0 ? T.egal || 'Proche de ton projet' : g.d > 0 ? T.plus || 'Au-dessus de ton projet' : T.moins || 'En dessous de ton projet';
+      return `<div class="pj-cmp"><h4>${esc(f.label)}</h4>${[['Prévu', g.p, ''], ['Réalisé', g.v, 'r']].map(([l, v, c]) => `<span>${l}</span><div class="pj-b ${c}">${f.type === 'choice' ? '' : `<i style="width:${w(v)}%"></i>`}</div><b>${fmtF(f, v)}</b>`).join('')}
+        <div class="pj-v q${g.q}">${g.q === 0 ? '🎯' : g.d > 0 ? '⬆️' : '⬇️'} ${esc(txt)}${g.d && f.type !== 'choice' ? ` (${pjDiff(f, g.d)})` : ''}</div></div>`; }).join('')}
+    <div class="help-q">Pourquoi ?</div><div class="choices">${CFG.projet.causes.map((c, i) => `<button class="ch" data-pj="why" data-i="${i}" aria-pressed="${why === i}" style="border-color:var(--navy);${why === i ? 'background:var(--navy);color:#fff' : ''}">${esc(c)}</button>`).join('')}</div></div>`;
+}
+/* Suivi et bilans → 🔮 : écart de chaque élève, leçon par leçon */
+function profProjet(){
+  const F = pjFields(), f = F.find(x => x.id === UI.pjF) || F[0]; if (!f) return '';
+  const ls = Array.from({ length:S.settings.nbLessons }, (_, i) => i + 1);
+  return `<div class="card"><div class="btn-row spread"><div class="filters" style="margin:0">${F.map(x => `<button class="chip ${x === f ? 'on' : ''}" data-action="pjF" data-f="${x.id}">${esc(x.label)}</button>`).join('')}</div>${icoBtn('ℹ️', 'Explications', 'data-action="pjInfo"')}</div></div>
+    <div class="card scroll-x"><table class="tbl"><thead><tr><th>Élève</th>${ls.map(l => `<th>${SEANCE ? 'Écart' : 'L' + l}</th>`).join('')}<th>🎯</th><th>Dernière raison</th></tr></thead><tbody>
+    ${sortedStudents().map(s => { const G = ls.map(l => pjGap(l, s.id, f)), ok = G.filter(Boolean), l = [...ls].reverse().find(l => res(l, s.id)?.v?._pjc != null), c = l ? CFG.projet.causes[res(l, s.id).v._pjc] : null;
+      return `<tr><td class="nm">${band(s.id)}${esc(nameOf(s.id))}</td>${G.map(g => `<td>${g ? `<span class="pj-g q${g.q}" title="Prévu ${fmtF(f, g.p)} · réalisé ${fmtF(f, g.v)}">${f.type === 'choice' ? `${fmtF(f, g.p)} ➜ ${fmtF(f, g.v)}` : pjDiff(f, g.d)}</span>` : ''}</td>`).join('')}<td><b>${ok.length ? ok.filter(g => !g.q).length + '/' + ok.length : ''}</b></td><td>${c ? (SEANCE ? '' : `L${l} · `) + esc(c) : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function pjInfo(){
+  const m = modal(`<div class="btn-row spread"><h2 style="margin:0">ℹ️ Prévu et réalisé</h2><button class="btn ghost" data-x>Fermer</button></div><div class="sm-info">
+    <p>L'élève annonce son projet avant l'effort, puis le compare à ce qu'il a fait.</p>
+    <h4>À quoi ça sert</h4><p>Apprendre à se connaître. En demi-fond : choisir une allure que l'on peut tenir, et partir à la bonne vitesse.</p>
+    <h4>Le déroulement</h4><ul><li>Avant : l'élève remplit « ${esc(CFG.projet.titre)} » et le valide. La saisie du résultat s'ouvre seulement après.</li><li>Après : il saisit son résultat. L'appli montre l'écart et il choisit une raison.</li><li>L'enseignant peut toujours saisir sans projet.</li></ul>
+    <h4>Lire le tableau</h4><p>Chaque case donne le réalisé moins le prévu.</p><div class="btn-row"><span class="pj-g q0">proche</span><span class="pj-g q1">écart moyen</span><span class="pj-g q2">grand écart</span></div>
+    <p style="margin-top:8px">🎯 3/4 : projet tenu dans 3 leçons sur 4. S'il y a plusieurs essais, c'est la valeur retenue pour la leçon qui est comparée.</p>
+    <h4>En discuter avec l'élève</h4><p>Un temps plus long que prévu et un ressenti plus dur : l'allure choisie était sans doute trop rapide. Un temps tenu et un ressenti plus facile : il peut viser plus haut.</p>
+    <p class="muted">Pour ne pas l'utiliser : Paramètres du cycle ➜ Fonctions affichées ➜ 🔮.</p></div>`, { wide:true });
+  m.querySelector('[data-x]').onclick = closeModal;
+}
 
 /* =====================================================================
    Actions (boutons data-action)
@@ -1992,6 +2064,7 @@ const ACT = {
   resList: () => resList(),
   vidOpen: () => vidOpen(),
   pev: d => { S.pev = S.pev || {}; const n = curLesson(), m = S.pev[n] = S.pev[n] || {}, o = m[UI.sid] = m[UI.sid] || {}; o[d.f] = o[d.f] === +d.v ? undefined : +d.v; if (o[d.f] == null) delete o[d.f]; save(); rerender(); },
+  pjF: d => { UI.pjF = d.f; rerender(); }, pjInfo: () => pjInfo(),
   obsBy: d => { setRes(curLesson(), UI.sid, r => { const o = r.v._obs || {}; r.v._obs = o.by === d.by ? {} : { by: d.by }; touch(r, '_obs'); }); rerender(); },
   obsLv: d => { setRes(curLesson(), UI.sid, r => { const o = r.v._obs || {}; o.lv = o.lv === +d.v ? null : +d.v; r.v._obs = o; touch(r, '_obs'); }); rerender(); },
   rtL: d => { UI.rt = { n: +d.n, ids: [] }; rerender(); },
