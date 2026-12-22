@@ -1,6 +1,6 @@
 # Kit N'EPS — module pour construire une appli EPS « tablette enseignant ↔ tablettes élèves »
 
-**Version du socle : 1.8.0 (décembre 2026)** — 1.1 : fil rouge / fil bleu activables, QR d'accès à l'appli · 1.2 : bascule Élève / Prof · 1.3 : cahier des charges du présentiel (voir section 1 bis) · 1.3.1 : fusion des saisies case par case (correctif) · 1.4 : vidéo différée d'un passage et miroir différé (repris de RelaisZ, section 1 ter) · 1.5 : navigation enseignant reprise de Musculation 1.9 (section 1 quater) · 1.6 : codes du site EPS académique, interface allégée, fiches PDF, mise en ligne GitHub → La Forge (section 1 quinquies) · 1.7 : formes plus arrondies, piliers réglables par l'enseignant (section 1 sexies) · 1.8 : interface élève ou prof écrite dans le bandeau (section 1 septies) · Quentin Delisle · N'EPS numérique
+**Version du socle : 1.9.0 (décembre 2026)** — 1.1 : fil rouge / fil bleu activables, QR d'accès à l'appli · 1.2 : bascule Élève / Prof · 1.3 : cahier des charges du présentiel (voir section 1 bis) · 1.3.1 : fusion des saisies case par case (correctif) · 1.4 : vidéo différée d'un passage et miroir différé (repris de RelaisZ, section 1 ter) · 1.5 : navigation enseignant reprise de Musculation 1.9 (section 1 quater) · 1.6 : codes du site EPS académique, interface allégée, fiches PDF, mise en ligne GitHub → La Forge (section 1 quinquies) · 1.7 : formes plus arrondies, piliers réglables par l'enseignant (section 1 sexies) · 1.8 : interface élève ou prof écrite dans le bandeau (section 1 septies) · 1.9 : séances minutées, prévu et réalisé (section 1 octies) · Quentin Delisle · N'EPS numérique
 Socle issu des applis **Biathlon 5 s** (v8.9.5, avec Gwilherm Rocher), **Musculation** (v1.5.2 ; navigation de la v1.11) et **Demi-fond** (v3.0).
 
 > **Pour Claude.** Quand Quentin t'envoie ce kit (zip, dossier connecté ou pièce jointe) avec une demande du type
@@ -20,7 +20,7 @@ socle/                   une appli complète qui fonctionne telle quelle (exempl
   index.html             page unique : barre du haut (logo dans le coin), signature, version
   activite.js            ← LE SEUL FICHIER PROPRE À CHAQUE APPLI (forme de pratique)
   socle.js               le socle commun (ne pas modifier)
-  outils.js              outils de séance (minuteur, intervalles, rotation d'ateliers…)
+  outils.js              outils de séance (minuteur, séances minutées, rotation d'ateliers…)
   styles.css             thème N'EPS (fond clair, bordures épaisses, couleurs franches)
   sw.js, manifest.webmanifest, icons/, lib/ (QR, ZXing, jsQR, Excel)
   deploiement/             pages.yml (test sur GitHub Pages) · forge.yml (copie vers La Forge, groupe N'EPS) ;
@@ -107,6 +107,18 @@ Ajouter un outil dans un `specifique.js` : une entrée dans `PTABS`, son nom dan
 | Voir si l'on est côté élève ou côté prof | étiquette dans le bandeau du haut, sur tous les écrans : **🧑‍🏫 Interface PROF** (fond blanc), **🧒 Interface ÉLÈVE** (fond jaune), **🔒 Interface PROF** quand la tablette enseignant attend le code. Sur téléphone, elle prend une ligne entière sous le titre. Absente tant que le rôle de la tablette n'est pas choisi |
 | Mettre à jour une appli existante | remplacer `socle.js` et `styles.css` ; l'étiquette est créée par `showIface` (appelée par `setTop`), rien à ajouter dans `index.html` |
 
+### 1 octies. Version 1.9 : séances minutées, prévu et réalisé
+
+| Besoin | Dans le socle |
+|---|---|
+| Séances minutées (CA5, mais aussi CA1) | l'outil `interval` devient **🔁 Séances minutées**, avec quatre formats : **⚡ Tabata · 30/30** (travail / récupération réguliers), **🕐 EMOM** (une tâche par minute ; « J'ai fini » donne le repos gagné), **🔁 AMRAP** (le plus de tours possible ; « Tour terminé », ↩), **🧱 Blocs** (durées différentes, nommées, dans l'ordre voulu). Frise des temps, 5 s de préparation, bips |
+| Réglages par l'enseignant | dans l'outil, côté prof (bandeau de la leçon → ⏱) ; stockés dans `S.params.sm`, **envoyés aux tablettes avec le QR de la leçon**. L'élève choisit un format et lance, il ne règle rien |
+| AMRAP relié à la fiche | `interval:{ field:'id' }` : à la fin, 💾 écrit le nombre de tours dans la saisie `id` de l'élève choisi |
+| Prévu et réalisé (CA1 demi-fond surtout) | `prevu:true` sur une saisie : la fiche commence par **🔮 Mon projet** (une valeur prévue par leçon, à valider), la saisie du résultat s'ouvre ensuite, puis **⚖️ Je compare** montre l'écart et demande une raison. L'enseignant peut toujours saisir sans projet |
+| Suivi du projet | Suivi et bilans → **🔮 Prévu et réalisé** : écart par élève et par leçon, projets tenus (🎯 3/4), dernière raison ; valeur prévue aussi dans Résultats et Excel ; masquable (Fonctions affichées) |
+| Explications | bouton **ℹ️**, **uniquement dans l'interface prof** : à quoi ça sert, comment régler, exemple, à surveiller. Les écrans eux-mêmes restent sans texte d'aide (règle 1.6) |
+| Mettre à jour une appli existante | remplacer `socle.js`, `outils.js` et `styles.css`, puis augmenter `version` et `CACHE`. Les réglages `interval:{ work, rest, rounds }` existants restent valables. Changement : l'élève ne modifie plus lui-même les durées |
+
 **Fixe (socle)** — repris des applis existantes, identique d'une appli à l'autre :
 
 | Élément | Où | Résumé |
@@ -145,8 +157,9 @@ Ajouter un outil dans un `specifique.js` : une entrée dans `PTABS`, son nom dan
 | `evalObs` | `{ label, opts? }` ou absent | évaluation de l'observateur par le pratiquant. |
 | `grade` | `{ on, total, items[] }` | note : `{ field, from, pts, table:[[valeur, points]…] }` ; `field:'fr:ID'` = niveau final d'un fil rouge. `from` : `best`, `mean`, `last`, `prog`, `cible`. |
 | `video` | `{ delai:5, ralenti:0.5 }` ou absent | vidéo différée d'un passage (v1.4) : délai avant relecture (s), vitesse du ralenti. Absent = pas de vidéo. |
+| `projet` | `{ titre, causes:['…'] }` | prévu et réalisé (v1.9) : titre de la carte et raisons proposées à l'élève. Adapter les raisons à l'activité. |
 | `fiches[]` | `{ id, titre, icone, lecons, duree, effectif, but, materiel[], organisation, schema, deroulement[], consignes[], roles[], reussite[], champs[], variantes:{ moins[], plus[] }, securite[] }` | fiches d'exercices (v1.6) ; `champs` = saisies `criteres` dont les critères et conseils sont ajoutés (👀 Observer) ; `schema` = image ou `<svg>` |
-| `tools` | `timer, chrono, interval, rotation, tirage, equipes, score, tours, miroir` | outils de séance (`on`, `el` = aussi tablettes élèves, paramètres ; `miroir:{ delai }`). |
+| `tools` | `timer, chrono, interval, rotation, tirage, equipes, score, tours, miroir` | outils de séance (`on`, `el` = aussi tablettes élèves, paramètres ; `miroir:{ delai }`). `interval` = séances minutées (v1.9) : `{ format:'fixe'\|'emom'\|'amrap'\|'blocs', work, rest, rounds, emom:{ min, ex:['…'] }, amrap:{ min, ex:['…'] }, blocs:[['nom', 'chauf'\|'work'\|'rest'\|'cool', secondes]], field:'id' }`. |
 
 **Saisies (`fields[]`)** — `{ id, label, type, per, agg, better, target, min, max, step, unit, dec, help }`
 
@@ -161,7 +174,7 @@ Ajouter un outil dans un `specifique.js` : une entrée dans `PTABS`, son nom dan
 | `criteres` | **pilier / critères observés ✓ ✗** | `criteres:['…']` → % de critères réussis ; alimente le bilan collectif, les groupes « par besoin », la projection |
 | `calc` | calcul automatique | `formula:'{a} + {b}'`, fonctions `MIN MAX MOY ARRONDI(x;1) SI(c;a;b)`, décimales avec virgule |
 
-Pilier (`type:'criteres'`, v1.7) : `forme:'criteres'|'echelle'|'niveaux'` (forme proposée au départ), `ou:'…'` (où se placer pour observer), `niveaux:['…','…','…','…']` (descriptif moteur, du plus faible au meilleur). Options de saisie v1.3 : `double:true` (évaluation aussi par l'enseignant : choice, scale, dial, counter, number) · `ressource:{ l, u }` · `conseils:['…']` (un par critère, montré quand il est ✗).
+Pilier (`type:'criteres'`, v1.7) : `forme:'criteres'|'echelle'|'niveaux'` (forme proposée au départ), `ou:'…'` (où se placer pour observer), `niveaux:['…','…','…','…']` (descriptif moteur, du plus faible au meilleur). Options de saisie v1.3 : `double:true` (évaluation aussi par l'enseignant : choice, scale, dial, counter, number) · `ressource:{ l, u }` · `conseils:['…']` (un par critère, montré quand il est ✗). Option v1.9 : `prevu:true` (dial, counter, scale, choice, number, chrono) avec `prevuTol` (écart accepté ; défaut : un cran, 2 % pour un chrono) et `prevuTxt:{ egal, plus, moins }` (phrases à l'élève ; `plus` = réalisé supérieur au prévu, donc « Plus lent que prévu » pour un temps).
 
 `per` : `'try'` (à chaque essai) / `'lesson'` · `agg` : `best mean last first sum` · `better` : `high` / `low` · `target:true` = cible par élève (écart coloré sur 7 niveaux, cibles calculables depuis une leçon).
 
@@ -191,11 +204,11 @@ mot pour mot depuis les textes officiels**, jamais reformulées.
 | **1. Le projet** | APSA / champ d'apprentissage / niveau (→ `name`, `sub`) · une seule leçon ou un cycle, combien de leçons (→ `mode`, `lessons`) · auteurs pour la signature (→ `author`) · adresse en ligne déjà connue ? sinon elle sera saisie dans l'appli (→ `url`) |
 | **2. La forme de pratique** | Que fait l'élève et que mesure-t-on ? (une saisie par mesure → `fields`) · quelles valeurs l'enseignant doit-il pouvoir régler lui-même (longueur de piste, charge, durée…) (→ `parametres`) · pour chaque mesure : molette / compteur / chrono / nombre / choix (→ `type`, `min`, `max`, `unit`) · combien d'essais et que retient-on (→ `attempts`, `per`, `agg`) · un calcul automatique ? total, vitesse, % (→ `calc`) |
 | **3. L'observation et le feedback** | Des critères observés par un élève ? (→ `criteres`) · lesquels, rattachés à quel pilier / AFL (textes cités tels quels) · qui observe, par essai ou par leçon · **forme des piliers** : critères ✓ ✗, échelle 1 à 10 ou niveaux décrits (rédiger les 4 niveaux et « où se placer ») (→ `forme`, `niveaux`, `ou`) · un conseil par critère non réussi ? des liens vers des ressources (diaporama, vidéo, situation de remédiation) (→ `conseils`, `ressource`, `ressources`) · des saisies évaluées aussi par l'enseignant pour voir l'écart (→ `double`) · **vidéo différée** : filmer le passage et le revoir quelques secondes après avec les critères incrustés ? délai (→ `video`) ; miroir différé en continu (→ `tools.miroir`) · **fiches d'exercices** : Claude **propose toujours** une fiche par exercice (but, matériel, organisation + schéma, déroulement, consignes, rôles, critères de réussite, variantes, sécurité), à valider (→ `fiches`) |
-| **4. Cibles et projet** | Une cible par élève ? sur quelle saisie (→ `target`) · comment la fixer : meilleure perf. de la leçon 1, moyenne, à la main · que montre-t-on à l'élève sur sa tablette (cible, leçon précédente, pelote) |
+| **4. Cibles et projet** | Une cible par élève ? sur quelle saisie (→ `target`) · comment la fixer : meilleure perf. de la leçon 1, moyenne, à la main · que montre-t-on à l'élève sur sa tablette (cible, leçon précédente, pelote) · **prévu et réalisé** : l'élève annonce-t-il son projet avant l'effort ? sur quelles saisies (→ `prevu`, `prevuTxt`, `projet.causes`) ; **à proposer d'office en demi-fond et en course en durée** (temps ou allure + ressenti) |
 | **5. La classe** | Nombre de groupes / tablettes (→ `maxGroups`) · groupes auto : hétérogènes, par besoin, aléatoire ; niveau d'après quelle saisie ; mixité F/G (→ `sexe`) · rôles tournants (→ `roles`, `rotate`) · le pratiquant évalue-t-il son observateur ? (→ `evalObs`) |
 | **6. Fil rouge et fil bleu** | **Utilise-t-on le fil rouge ? le fil bleu ?** (choix multiple : les deux / fil rouge seul / fil bleu seul / aucun → `actif`) · si fil rouge (investissement) : quelle règle (cible, critères, complétude, prof) et sur quelle saisie · si fil bleu (méthodo : organisation, échauffement, carnet, rôle d'observateur…) : saisie notée par l'observateur, critères méthodo, ou niveau donné par le prof · visibles par l'élève ? · comptent-ils dans la note ? |
 | **7. Bilans et note** | Note ? sur combien, éléments et barèmes (→ `grade`) · leçons d'évaluation · bilan projeté à la classe en début de leçon (critères) |
-| **8. Outils, affichage et allure** | Quelles fonctions masquer par défaut (l'enseignant peut ensuite les réafficher) · outils de séance (minuteur, intervalles, rotation d'ateliers, tirage, équipes, score, compteur de tours, miroir différé) et lesquels sur les tablettes élèves (→ `tools`) · couleurs (par défaut celles du site EPS académique) · icône : banque APSA (`Repository Conception/banque/apsa`), picto, logo fourni |
+| **8. Outils, affichage et allure** | Quelles fonctions masquer par défaut (l'enseignant peut ensuite les réafficher) · outils de séance (minuteur, séances minutées Tabata / EMOM / AMRAP / blocs, à proposer d'office en CA5, rotation d'ateliers, tirage, équipes, score, compteur de tours, miroir différé) et lesquels sur les tablettes élèves (→ `tools`) · couleurs (par défaut celles du site EPS académique) · icône : banque APSA (`Repository Conception/banque/apsa`), picto, logo fourni |
 
 Si une réponse fait apparaître un besoin **hors du socle** (ex. plan de terrain interactif, tableau de match, carnet de
 musculation avec charges calculées), le dire tout de suite et proposer un `specifique.js` (section 5).

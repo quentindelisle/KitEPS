@@ -26,6 +26,11 @@ GitHub → La Forge (groupe N'EPS) en un double-clic sur `publier.cmd`.
 
 **Version 1.8** : le bandeau du haut indique toujours l'interface ouverte, « Interface PROF » (blanc) ou « Interface ÉLÈVE » (jaune).
 
+**Version 1.9** :
+- **Séances minutées** (outil 🔁) : Tabata, EMOM, AMRAP ou blocs. Tu règles la séance côté prof, elle part avec le QR de la leçon.
+- **Prévu et réalisé** (🔮), utile en demi-fond : l'élève annonce son projet, court, puis compare. Tu suis les écarts dans Suivi et bilans.
+- Le bouton ℹ️, dans l'interface prof, explique chaque fonction.
+
 **Ce qui change** : uniquement `socle/activite.js`. L'exemple fourni est un Biathlon 5 s complet : ouvre
 `socle/index.html` depuis un serveur (ou en ligne) pour le voir fonctionner.
 
